@@ -439,6 +439,7 @@ class TestTogglUtils:
         assert self.utils.api_workspace.get_project_users_paginated.call_args_list[0] == mocker.call(
             project_ids=[11],
             page=1,
+            users_per_project=100,
         )
 
     def test_get_project_users_no_filter_uses_active_projects(self, mocker):
@@ -462,12 +463,13 @@ class TestTogglUtils:
 
         output = self.utils.get_project_users()
 
-        # Should call list_projects with is_active=True
-        self.utils.api_reports.list_projects.assert_called_once_with(is_active=True)
+        # Should call list_projects with is_active=True and page_size=200
+        self.utils.api_reports.list_projects.assert_called_once_with(is_active=True, page_size=200)
         # Should use the active project IDs
         self.utils.api_workspace.get_project_users_paginated.assert_called_once_with(
             project_ids=[1, 2],
             page=1,
+            users_per_project=100,
         )
         assert len(output) == 1
 

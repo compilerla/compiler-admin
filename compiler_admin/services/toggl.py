@@ -533,7 +533,7 @@ class TogglUtils(TogglService):
         """
         results: list[dict] = []
         page = 1
-        per_page = 100  # default from the API
+        users_per_project = 100  # API default — enough for ~23 users/project
 
         # The paginated endpoint requires project_ids in the body.
         # If client_ids is provided without project_ids, we first need to
@@ -541,15 +541,17 @@ class TogglUtils(TogglService):
         ids_to_pass = project_ids
         if client_ids is not None and project_ids is None:
             # Resolve client projects via the Reports API
-            ids_to_pass = [p["id"] for p in self.api_reports.list_projects(client_ids=client_ids).json()]
+            ids_to_pass = [p["id"] for p in self.api_reports.list_projects(client_ids=client_ids, page_size=200).json()]
         if ids_to_pass is None:
             # No filter — only fetch active projects to avoid hitting rate limits
             # on archived projects that have no users.
-            active_projects = self.api_reports.list_projects(is_active=True).json()
+            active_projects = self.api_reports.list_projects(is_active=True, page_size=200).json()
             ids_to_pass = [p["id"] for p in active_projects]
 
         while True:
-            response = self.api_workspace.get_project_users_paginated(project_ids=ids_to_pass, page=page)
+            response = self.api_workspace.get_project_users_paginated(
+                project_ids=ids_to_pass, page=page, users_per_project=users_per_project
+            )
             data = response.json()
 
             if not data:
@@ -557,8 +559,8 @@ class TogglUtils(TogglService):
 
             results.extend(self._normalize_int_fields(data, self.PROJECT_USER_INT_FIELDS))
 
-            # The API returns a list; stop when we get fewer items than per_page
-            if len(data) < per_page:
+            # The API returns a list; stop when we get fewer items than users_per_project
+            if len(data) < users_per_project:
                 break
 
             page += 1
