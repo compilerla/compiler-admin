@@ -349,7 +349,7 @@ class TestTogglUsers:
     def test_get_workspace_users(self, mocker):
         data = {"user": "name"}
         self.users.api_workspace.get_users.return_value = mocker.Mock(json=mocker.Mock(return_value=data))
-        kwargs = dict(kwarg1=1, kwarg2="two")
+        kwargs = dict(exclude_deleted="true", kwarg1=1, kwarg2="two")
 
         output = self.users.get_workspace_users(**kwargs)
 

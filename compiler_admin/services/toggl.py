@@ -625,12 +625,36 @@ class TogglUsers(TogglService):
 
         return json
 
-    def get_workspace_users(self, **kwargs) -> dict:
-        """Get a list of users from the Toggl workspace.
+    def get_workspace_users(
+        self,
+        active: bool | None = None,
+        exclude_deleted: bool = True,
+        groups: list[int] | None = None,
+        **kwargs,
+    ) -> list[dict]:
+        """Get a list of users from the Toggl workspace with full user information.
+
+        Returns full user information including email, name, avatar, rate, labor cost,
+        role, timezone, and group membership.
+
+        Args:
+            active: Filter by active status. True for active only, False for inactive,
+                    None for all.
+            exclude_deleted: Whether to exclude deleted records (default False).
+            groups: Optional list of Toggl group IDs, returning only users in those groups.
+            **kwargs: Additional query parameters passed to the API.
 
         Returns:
-            dict: The resulting JSON data of users.
+            list[dict]: List of workspace user records.
         """
-        response = self.api_workspace.get_users(**kwargs)
-        json = response.json()
-        return json
+        extra: dict[str, object] = {}
+        if active is not None:
+            extra["active_status"] = "active" if active else "inactive"
+        if exclude_deleted:
+            extra["exclude_deleted"] = "true"
+        if groups is not None:
+            extra["groups"] = ",".join(str(g) for g in groups)
+
+        combined = {**extra, **kwargs}
+        response = self.api_workspace.get_users(**combined)
+        return response.json()

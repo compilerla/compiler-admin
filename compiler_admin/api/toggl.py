@@ -362,14 +362,23 @@ class TogglWorkspace(TogglBase):
 
         return self._get(url, **kwargs)
 
-    def get_users(self, **kwargs) -> requests.Response:
+    def get_users(self, exclude_deleted: bool = False, **kwargs) -> requests.Response:
         """Request a list of users from the Toggl workspace.
 
+        Returns full user information including email, name, avatar, rate, labor cost,
+        role, timezone, and group membership.
+
         See https://engineering.toggl.com/docs/track/api/workspaces/#get-get-workspace-users.
+
+        Args:
+            exclude_deleted: Whether to exclude deleted records (default False).
+            **kwargs: Additional query parameters passed to the API.
 
         Returns:
             response (requests.Response): The HTTP response.
         """
+        if exclude_deleted:
+            kwargs["exclude_deleted"] = "true"
         url = self.make_api_url("users")
 
         return self._get(url, **kwargs)
