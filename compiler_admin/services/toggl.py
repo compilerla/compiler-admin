@@ -543,9 +543,10 @@ class TogglUtils(TogglService):
             # Resolve client projects via the Reports API
             ids_to_pass = [p["id"] for p in self.api_reports.list_projects(client_ids=client_ids).json()]
         if ids_to_pass is None:
-            # No filter — fetch all projects first, then get all users
-            all_projects = self.api_reports.list_projects().json()
-            ids_to_pass = [p["id"] for p in all_projects]
+            # No filter — only fetch active projects to avoid hitting rate limits
+            # on archived projects that have no users.
+            active_projects = self.api_reports.list_projects(is_active=True).json()
+            ids_to_pass = [p["id"] for p in active_projects]
 
         while True:
             response = self.api_workspace.get_project_users_paginated(project_ids=ids_to_pass, page=page)

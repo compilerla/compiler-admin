@@ -441,6 +441,36 @@ class TestTogglUtils:
             page=1,
         )
 
+    def test_get_project_users_no_filter_uses_active_projects(self, mocker):
+        """When no filters are given, only active projects are queried."""
+        active_projects_resp = mocker.Mock(json=mocker.Mock(return_value=[{"id": 1}, {"id": 2}]))
+        self.utils.api_reports.list_projects.return_value = active_projects_resp
+
+        page_resp = mocker.Mock(
+            json=mocker.Mock(
+                return_value=[
+                    {
+                        "id": 1,
+                        "project_id": 1,
+                        "user_id": 1,
+                        "workspace_id": 1,
+                    }
+                ]
+            )
+        )
+        self.utils.api_workspace.get_project_users_paginated.return_value = page_resp
+
+        output = self.utils.get_project_users()
+
+        # Should call list_projects with is_active=True
+        self.utils.api_reports.list_projects.assert_called_once_with(is_active=True)
+        # Should use the active project IDs
+        self.utils.api_workspace.get_project_users_paginated.assert_called_once_with(
+            project_ids=[1, 2],
+            page=1,
+        )
+        assert len(output) == 1
+
     def test_get_clients_paging(self, mocker):
         first_page = [{"id": 1, "name": "Client A"}, {"id": 2, "name": "Client B"}]
         second_page = [{"id": 3, "name": "Client C"}]
