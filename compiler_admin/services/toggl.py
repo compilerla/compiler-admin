@@ -521,8 +521,8 @@ class TogglUtils(TogglService):
     def get_project_users(self, client_ids: list[int] | None = None, project_ids: list[int] | None = None) -> list[dict]:
         """Get all project users from the Toggl workspace using the Track API.
 
-        Uses the Track API to retrieve project-user assignments including rate
-        and labor cost.
+        Uses the Track API paginated endpoint to retrieve project-user assignments
+        including rate and labor cost.
 
         Args:
             client_ids: Optional client IDs to filter by.
@@ -533,16 +533,22 @@ class TogglUtils(TogglService):
         """
         results: list[dict] = []
         page = 1
-        per_page = 200
+        per_page = 100  # default from the API
+
+        # The paginated endpoint requires project_ids in the body.
+        # If client_ids is provided without project_ids, we first need to
+        # resolve the client's projects to pass as project_ids.
+        ids_to_pass = project_ids
+        if client_ids is not None and project_ids is None:
+            # Resolve client projects via the Reports API
+            ids_to_pass = [p["id"] for p in self.api_reports.list_projects(client_ids=client_ids).json()]
+        if ids_to_pass is None:
+            # No filter — fetch all projects first, then get all users
+            all_projects = self.api_reports.list_projects().json()
+            ids_to_pass = [p["id"] for p in all_projects]
 
         while True:
-            params: dict[str, object] = {"per_page": per_page, "page": page}
-            if client_ids is not None:
-                params["client_id"] = client_ids
-            if project_ids is not None:
-                params["project_id"] = project_ids
-
-            response = self.api_workspace.get_project_users(**params)
+            response = self.api_workspace.get_project_users_paginated(project_ids=ids_to_pass, page=page)
             data = response.json()
 
             if not data:
@@ -550,6 +556,7 @@ class TogglUtils(TogglService):
 
             results.extend(self._normalize_int_fields(data, self.PROJECT_USER_INT_FIELDS))
 
+            # The API returns a list; stop when we get fewer items than per_page
             if len(data) < per_page:
                 break
 
