@@ -1,0 +1,139 @@
+import random
+import time
+from functools import wraps
+from typing import Callable
+
+import requests
+
+
+def api_retry(max_retries: int = 3, base_delay: float = 1.0, jitter_range: float = 0.5):
+    """Decorator for API calls to retry on transient errors with exponential backoff.
+
+    Retries on 5xx responses and network-level errors (ConnectionError, Timeout).
+
+    Args:
+        max_retries: Maximum number of retry attempts (default 3).
+        base_delay: Base delay in seconds for exponential backoff (default 1.0).
+        jitter_range: Random jitter range in seconds to avoid thundering herd.
+    """
+
+    def decorator(func: Callable) -> Callable:
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            last_exc = None
+            for attempt in range(max_retries + 1):
+                try:
+                    return func(*args, **kwargs)
+                except (requests.ConnectionError, requests.Timeout) as exc:
+                    last_exc = exc
+                    if attempt < max_retries:
+                        delay = base_delay * (2**attempt) + random.uniform(0, jitter_range)
+                        time.sleep(delay)
+                except requests.HTTPError as exc:
+                    response = getattr(exc, "response", None)
+                    if response is not None and 500 <= response.status_code < 600:
+                        if attempt < max_retries:
+                            delay = base_delay * (2**attempt) + random.uniform(0, jitter_range)
+                            time.sleep(delay)
+                        else:
+                            raise
+                    else:
+                        raise
+                except requests.RequestException:
+                    # Non-retryable request error (e.g. 4xx) — re-raise immediately
+                    raise
+            raise last_exc
+
+        return wrapper
+
+    return decorator
+
+
+class RateLimitSession:
+    """A requests.Session subclass that tracks API quota headers and proactively
+    throttles to avoid rate limiting responses.
+
+    Some APIs provide two headers on every response:
+        "Quota-Remaining" — requests left in the current window
+        "Quota-Resets-In" — seconds until the window resets
+
+    This session class:
+      1. Reads those headers from every response and updates internal state.
+      2. Before each request, checks remaining quota. If below a safety
+         threshold (``low_quota_threshold``), sleeps until the window resets.
+      3. On a rate limit response (e.g. 402/429), sleeps for the full reset
+         window (with jitter), then retries the request once.
+    """
+
+    def __init__(
+        self,
+        quota_remaining_header: str,
+        quota_resets_header: str,
+        low_quota_threshold: int = 10,
+        max_retries: int = 1,
+        jitter_range: float = 1.0,
+        rate_limit_response_codes=(402, 420, 429),
+    ):
+        self._session = requests.Session()
+        self._remaining: int | None = None
+        self._resets_in: int | None = None
+        self._quota_remaining_header = quota_remaining_header
+        self._quota_resets_header = quota_resets_header
+        self._low_quota_threshold = low_quota_threshold
+        self._max_retries = max_retries
+        self._jitter_range = jitter_range
+        self._rate_limit_response_codes = rate_limit_response_codes
+
+    def get(self, url: str, **kwargs) -> requests.Response:
+        self._throttle()
+        return self._do_request("GET", url, **kwargs)
+
+    def post(self, url: str, **kwargs) -> requests.Response:
+        self._throttle()
+        return self._do_request("POST", url, **kwargs)
+
+    def put(self, url: str, **kwargs) -> requests.Response:
+        self._throttle()
+        return self._do_request("PUT", url, **kwargs)
+
+    def delete(self, url: str, **kwargs) -> requests.Response:
+        self._throttle()
+        return self._do_request("DELETE", url, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+    def _throttle(self) -> None:
+        """Sleep if the remaining quota is getting low."""
+        if self._remaining is not None and self._remaining <= self._low_quota_threshold and self._resets_in is not None:
+            time.sleep(self._resets_in + self._jitter_range)
+            self._remaining = None
+            self._resets_in = None
+
+    def _do_request(self, method: str, url: str, **kwargs) -> requests.Response:
+        """Perform a single request with rate limit handling."""
+        retries = 0
+        while True:
+            response = self._session.request(method, url, **kwargs)
+            self._update_quota_headers(response)
+
+            if response.status_code in self._rate_limit_response_codes and retries < self._max_retries:
+                retries += 1
+                reset_in = response.headers.get(self._quota_resets_header)
+                if reset_in:
+                    sleep_time = int(reset_in) + random.uniform(0, self._jitter_range)
+                else:
+                    sleep_time = 60  # fallback: wait 60s if header is missing
+                time.sleep(sleep_time)
+                continue
+
+            response.raise_for_status()
+            return response
+
+    def _update_quota_headers(self, response: requests.Response) -> None:
+        remaining = response.headers.get(self._quota_remaining_header)
+        resets_in = response.headers.get(self._quota_resets_header)
+        if remaining is not None:
+            self._remaining = int(remaining)
+        if resets_in is not None:
+            self._resets_in = int(resets_in)
