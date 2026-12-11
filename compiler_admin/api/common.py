@@ -116,6 +116,7 @@ class RateLimitSession:
     def _throttle(self, url: str = "") -> None:
         """Sleep if the remaining quota is getting low."""
         if self._remaining is not None and self._remaining <= self._low_quota_threshold and self._resets_in is not None:
+            total_sleep = self._resets_in + self._jitter_range
             _logger.warning(
                 "Throttling %s: %d quota remaining (threshold=%d), " "sleeping %ds until reset",
                 url,
@@ -123,9 +124,30 @@ class RateLimitSession:
                 self._low_quota_threshold,
                 self._resets_in,
             )
-            time.sleep(self._resets_in + self._jitter_range)
+            self._sleep_with_progress(total_sleep, prefix=f"Throttling {url}:")
             self._remaining = None
             self._resets_in = None
+
+    def _sleep_with_progress(self, total_sleep: float, prefix: str = "Sleeping") -> None:
+        """Sleep for a given duration, logging progress every 5 minutes.
+
+        Args:
+            total_sleep: Total seconds to sleep.
+            prefix: Prefix for progress log messages.
+        """
+        progress_interval = 300  # 5 minutes
+        elapsed = 0.0
+        while elapsed < total_sleep:
+            to_sleep = min(progress_interval, total_sleep - elapsed)
+            time.sleep(to_sleep)
+            elapsed += to_sleep
+            remaining = total_sleep - elapsed
+            if remaining > 0:
+                minutes = int(remaining // 60)
+                seconds = int(remaining % 60)
+                _logger.info("%s %dm %ds remaining", prefix, minutes, seconds)
+            else:
+                _logger.info("%s complete", prefix)
 
     def _do_request(self, method: str, url: str, **kwargs) -> requests.Response:
         """Perform a single request with rate limit handling."""
@@ -150,7 +172,10 @@ class RateLimitSession:
                     self._max_retries,
                     sleep_time,
                 )
-                time.sleep(sleep_time)
+                self._sleep_with_progress(
+                    sleep_time,
+                    prefix=f"Rate limit retry {retries}/{self._max_retries} on {method} {url}:",
+                )
                 continue
 
             response.raise_for_status()

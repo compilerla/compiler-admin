@@ -30,7 +30,8 @@ class TestRateLimitSession:
             low_quota_threshold=5,
             rate_limit_response_codes=RATE_LIMIT_RESPONSES,
         )
-        self.mock_logger = mocker.patch.object(COMMON._logger, "warning")
+        self.mock_warn_logger = mocker.patch.object(COMMON._logger, "warning")
+        self.mock_info_logger = mocker.patch.object(COMMON._logger, "info")
 
     def test_init_creates_inner_session(self):
         self.mock_session_cls.assert_called_once()
@@ -76,8 +77,8 @@ class TestRateLimitSession:
         response.headers = {self.QUOTA_REMAINING_HEADER: "3", self.QUOTA_RESET_HEADER: "60"}
         self.session._update_quota_headers(response)
 
-        self.mock_logger.assert_called_once()
-        call_args = self.mock_logger.call_args[0]
+        self.mock_warn_logger.assert_called_once()
+        call_args = self.mock_warn_logger.call_args[0]
         # Args: (format_string, remaining, threshold)
         assert call_args[1] == 3
         assert call_args[2] == 5
@@ -90,7 +91,7 @@ class TestRateLimitSession:
         response.headers = {self.QUOTA_REMAINING_HEADER: "1", self.QUOTA_RESET_HEADER: "30"}
         self.session._update_quota_headers(response)
 
-        self.mock_logger.assert_not_called()
+        self.mock_warn_logger.assert_not_called()
         assert self.session._remaining == 1
 
     def test_update_quota_headers_no_log_when_first_update(self, mocker):
@@ -100,7 +101,7 @@ class TestRateLimitSession:
         response.headers = {self.QUOTA_REMAINING_HEADER: "3", self.QUOTA_RESET_HEADER: "60"}
         self.session._update_quota_headers(response)
 
-        self.mock_logger.assert_not_called()
+        self.mock_warn_logger.assert_not_called()
         assert self.session._remaining == 3
 
     def test_update_quota_headers_no_log_when_crossing_from_above_to_above(self, mocker):
@@ -110,7 +111,7 @@ class TestRateLimitSession:
         response.headers = {self.QUOTA_REMAINING_HEADER: "15", self.QUOTA_RESET_HEADER: "60"}
         self.session._update_quota_headers(response)
 
-        self.mock_logger.assert_not_called()
+        self.mock_warn_logger.assert_not_called()
         assert self.session._remaining == 15
 
     def test_throttle_does_not_log_when_remaining_high(self, mocker):
@@ -118,7 +119,7 @@ class TestRateLimitSession:
         self.session._resets_in = 60
 
         self.session._throttle()
-        self.mock_logger.assert_not_called()
+        self.mock_warn_logger.assert_not_called()
 
     def test_throttle_does_not_sleep_when_remaining_high(self):
         self.session._remaining = 100
@@ -163,8 +164,8 @@ class TestRateLimitSession:
 
         self.session._throttle("https://api.example.com/timesheets")
 
-        self.mock_logger.assert_called_once()
-        call_args = self.mock_logger.call_args[0]
+        self.mock_warn_logger.assert_called_once()
+        call_args = self.mock_warn_logger.call_args[0]
         # Args: (format_string, url, remaining, threshold, resets_in)
         assert call_args[1] == "https://api.example.com/timesheets"
         assert call_args[2] == 3
@@ -178,8 +179,8 @@ class TestRateLimitSession:
 
         self.session._throttle()
 
-        self.mock_logger.assert_called_once()
-        call_args = self.mock_logger.call_args
+        self.mock_warn_logger.assert_called_once()
+        call_args = self.mock_warn_logger.call_args
         log_msg = call_args[0][0]
         assert "Throttling" in log_msg
 
@@ -284,8 +285,8 @@ class TestRateLimitSession:
         resp = self.session.get("https://api.example.com/timesheets")
 
         assert resp.status_code == 200
-        assert self.mock_logger.call_count == 1
-        call_args = self.mock_logger.call_args[0]
+        assert self.mock_warn_logger.call_count == 1
+        call_args = self.mock_warn_logger.call_args[0]
         # Args: (format_string, status_code, method, url, retries, max_retries, sleep_time)
         assert call_args[1] == code
         assert call_args[2] == "GET"
@@ -299,7 +300,7 @@ class TestRateLimitSession:
         self.mock_session.request.return_value = mock_response(200, {self.QUOTA_REMAINING_HEADER: "100"})
 
         self.session.get("https://example.com")
-        self.mock_logger.assert_not_called()
+        self.mock_warn_logger.assert_not_called()
 
     def test_non_rate_limit_error_raises(self, mock_response):
         """Non-rate limit errors are raised normally."""
@@ -325,7 +326,7 @@ class TestRateLimitSession:
         self.session._max_retries = 2
         self.session.get("https://example.com")
 
-        assert self.mock_logger.call_count == 2
+        assert self.mock_warn_logger.call_count == 2
 
     def test_logger_is_bound_to_stderr(self):
         """The module logger writes to stderr, not stdout."""
@@ -335,6 +336,67 @@ class TestRateLimitSession:
         # Verify it writes to stderr
         assert handler.stream is sys.stderr
         assert handler.stream is not sys.stdout
+
+    def test_sleep_with_progress_short_sleep_no_progress_log(self, mocker):
+        """Sleeps shorter than 5 minutes produce no intermediate progress logs."""
+        mock_sleep = mocker.patch(f"{MODULE}.time.sleep")
+
+        self.session._sleep_with_progress(120, prefix="Test:")
+
+        # Should only sleep once (total duration < progress_interval)
+        mock_sleep.assert_called_once_with(120)
+        # Should log completion
+        self.mock_info_logger.assert_called_once()
+        call_args = self.mock_info_logger.call_args[0]
+        assert call_args[0] == "%s complete"
+        assert call_args[1] == "Test:"
+
+    def test_sleep_with_progress_long_sleep_produces_progress_logs(self, mocker):
+        """Sleeps longer than 5 minutes produce intermediate progress logs."""
+        mock_sleep = mocker.patch(f"{MODULE}.time.sleep")
+
+        self.session._sleep_with_progress(600, prefix="Test:")  # 10 minutes
+
+        # Should sleep twice (600s / 300s = 2 chunks)
+        assert mock_sleep.call_count == 2
+        assert mock_sleep.call_args_list[0] == mocker.call(300)
+        assert mock_sleep.call_args_list[1] == mocker.call(300)
+
+        # Should log progress after first chunk, then completion
+        assert self.mock_info_logger.call_count == 2
+        # First call: "%s %dm %ds remaining", "Test:", 5, 0
+        first_args = self.mock_info_logger.call_args_list[0][0]
+        assert first_args[0] == "%s %dm %ds remaining"
+        assert first_args[1] == "Test:"
+        assert first_args[2] == 5  # 5 minutes remaining
+        assert first_args[3] == 0  # 0 seconds
+        # Second call: "%s complete", "Test:"
+        second_args = self.mock_info_logger.call_args_list[1][0]
+        assert second_args[0] == "%s complete"
+        assert second_args[1] == "Test:"
+
+    def test_sleep_with_progress_partial_chunk(self, mocker):
+        """Sleeps that don't divide evenly into 5-minute chunks still log correctly."""
+        mock_sleep = mocker.patch(f"{MODULE}.time.sleep")
+
+        self.session._sleep_with_progress(450, prefix="Test:")  # 7.5 minutes
+
+        # Should sleep twice: 300s + 150s
+        assert mock_sleep.call_count == 2
+        assert mock_sleep.call_args_list[0] == mocker.call(300)
+        assert mock_sleep.call_args_list[1] == mocker.call(150)
+
+        # Should log progress after first chunk (4m 30s remaining), then completion
+        assert self.mock_info_logger.call_count == 2
+        first_args = self.mock_info_logger.call_args_list[0][0]
+        assert first_args[0] == "%s %dm %ds remaining"
+        assert first_args[1] == "Test:"
+        assert first_args[2] == 2  # 2 minutes remaining (450-300=150s = 2m30s)
+        assert first_args[3] == 30  # 30 seconds
+        # Second call: "%s complete", "Test:"
+        second_args = self.mock_info_logger.call_args_list[1][0]
+        assert second_args[0] == "%s complete"
+        assert second_args[1] == "Test:"
 
 
 class TestApiRetry:
