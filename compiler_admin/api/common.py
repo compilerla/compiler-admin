@@ -13,7 +13,7 @@ if not _logger.handlers:
     _handler = logging.StreamHandler(sys.stderr)
     _handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
     _logger.addHandler(_handler)
-    _logger.setLevel(logging.WARNING)
+    _logger.setLevel(logging.INFO)
 
 
 def api_retry(max_retries: int = 3, base_delay: float = 1.0, jitter_range: float = 0.5):
@@ -186,6 +186,12 @@ class RateLimitSession:
         resets_in = response.headers.get(self._quota_resets_header)
         if remaining is not None:
             remaining = int(remaining)
+            if self._remaining is None:
+                _logger.info(
+                    "Quota: %d remaining, resets in %ss",
+                    remaining,
+                    resets_in if resets_in is not None else "unknown",
+                )
             if (
                 self._remaining is not None
                 and remaining <= self._low_quota_threshold

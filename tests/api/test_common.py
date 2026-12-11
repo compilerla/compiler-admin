@@ -337,6 +337,32 @@ class TestRateLimitSession:
         assert handler.stream is sys.stderr
         assert handler.stream is not sys.stdout
 
+    def test_initial_quota_logged_at_info(self, mocker, mock_response):
+        """The first response with quota headers logs the initial state at INFO level."""
+        self.mock_session.request.return_value = mock_response(
+            200,
+            {self.QUOTA_REMAINING_HEADER: "500", self.QUOTA_RESET_HEADER: "3600"},
+        )
+        self.session.get("https://example.com")
+
+        self.mock_info_logger.assert_called_once()
+        call_args = self.mock_info_logger.call_args[0]
+        assert call_args[0] == "Quota: %d remaining, resets in %ss"
+        assert call_args[1] == 500
+        assert call_args[2] == "3600"
+
+    def test_initial_quota_not_logged_on_subsequent_requests(self, mocker, mock_response):
+        """Subsequent responses with quota headers do not re-log the initial state."""
+        self.mock_session.request.side_effect = [
+            mock_response(200, {self.QUOTA_REMAINING_HEADER: "500", self.QUOTA_RESET_HEADER: "3600"}),
+            mock_response(200, {self.QUOTA_REMAINING_HEADER: "400", self.QUOTA_RESET_HEADER: "3000"}),
+        ]
+        self.session.get("https://example.com")
+        self.session.get("https://example.com")
+
+        # Should only log once (on the first request)
+        self.mock_info_logger.assert_called_once()
+
     def test_sleep_with_progress_short_sleep_no_progress_log(self, mocker):
         """Sleeps shorter than 5 minutes produce no intermediate progress logs."""
         mock_sleep = mocker.patch(f"{MODULE}.time.sleep")
@@ -345,7 +371,7 @@ class TestRateLimitSession:
 
         # Should only sleep once (total duration < progress_interval)
         mock_sleep.assert_called_once_with(120)
-        # Should log completion
+        # Should log completion at INFO level
         self.mock_info_logger.assert_called_once()
         call_args = self.mock_info_logger.call_args[0]
         assert call_args[0] == "%s complete"
@@ -386,7 +412,7 @@ class TestRateLimitSession:
         assert mock_sleep.call_args_list[0] == mocker.call(300)
         assert mock_sleep.call_args_list[1] == mocker.call(150)
 
-        # Should log progress after first chunk (4m 30s remaining), then completion
+        # Should log progress after first chunk (2m 30s remaining), then completion
         assert self.mock_info_logger.call_count == 2
         first_args = self.mock_info_logger.call_args_list[0][0]
         assert first_args[0] == "%s %dm %ds remaining"
