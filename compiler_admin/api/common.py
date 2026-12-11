@@ -1,9 +1,19 @@
+import logging
 import random
+import sys
 import time
 from functools import wraps
 from typing import Callable
 
 import requests
+
+# Module-level logger explicitly bound to stderr so stdout data flow is unaffected.
+_logger = logging.getLogger(__name__)
+if not _logger.handlers:
+    _handler = logging.StreamHandler(sys.stderr)
+    _handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    _logger.addHandler(_handler)
+    _logger.setLevel(logging.WARNING)
 
 
 def api_retry(max_retries: int = 3, base_delay: float = 1.0, jitter_range: float = 0.5):
@@ -85,27 +95,34 @@ class RateLimitSession:
         self._rate_limit_response_codes = rate_limit_response_codes
 
     def get(self, url: str, **kwargs) -> requests.Response:
-        self._throttle()
+        self._throttle(url)
         return self._do_request("GET", url, **kwargs)
 
     def post(self, url: str, **kwargs) -> requests.Response:
-        self._throttle()
+        self._throttle(url)
         return self._do_request("POST", url, **kwargs)
 
     def put(self, url: str, **kwargs) -> requests.Response:
-        self._throttle()
+        self._throttle(url)
         return self._do_request("PUT", url, **kwargs)
 
     def delete(self, url: str, **kwargs) -> requests.Response:
-        self._throttle()
+        self._throttle(url)
         return self._do_request("DELETE", url, **kwargs)
 
     def __getattr__(self, name):
         return getattr(self._session, name)
 
-    def _throttle(self) -> None:
+    def _throttle(self, url: str = "") -> None:
         """Sleep if the remaining quota is getting low."""
         if self._remaining is not None and self._remaining <= self._low_quota_threshold and self._resets_in is not None:
+            _logger.warning(
+                "Throttling %s: %d quota remaining (threshold=%d), " "sleeping %ds until reset",
+                url,
+                self._remaining,
+                self._low_quota_threshold,
+                self._resets_in,
+            )
             time.sleep(self._resets_in + self._jitter_range)
             self._remaining = None
             self._resets_in = None
@@ -124,6 +141,15 @@ class RateLimitSession:
                     sleep_time = int(reset_in) + random.uniform(0, self._jitter_range)
                 else:
                     sleep_time = 60  # fallback: wait 60s if header is missing
+                _logger.warning(
+                    "Rate limit hit (%d) on %s %s, retry %d/%d after %.1fs sleep",
+                    response.status_code,
+                    method,
+                    url,
+                    retries,
+                    self._max_retries,
+                    sleep_time,
+                )
                 time.sleep(sleep_time)
                 continue
 
@@ -134,6 +160,17 @@ class RateLimitSession:
         remaining = response.headers.get(self._quota_remaining_header)
         resets_in = response.headers.get(self._quota_resets_header)
         if remaining is not None:
-            self._remaining = int(remaining)
+            remaining = int(remaining)
+            if (
+                self._remaining is not None
+                and remaining <= self._low_quota_threshold
+                and self._remaining > self._low_quota_threshold
+            ):
+                _logger.warning(
+                    "Quota dropped to %d (threshold=%d) — throttling will activate on next request",
+                    remaining,
+                    self._low_quota_threshold,
+                )
+            self._remaining = remaining
         if resets_in is not None:
             self._resets_in = int(resets_in)

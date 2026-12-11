@@ -1,10 +1,12 @@
 """Tests for common API utilities (rate limiting, retry logic)."""
 
+import sys
 import time
 
 import pytest
 import requests
 
+import compiler_admin.api.common as COMMON
 from compiler_admin.api.common import RateLimitSession, __name__ as MODULE, api_retry
 
 RATE_LIMIT_RESPONSES = (402, 420, 429)
@@ -28,6 +30,7 @@ class TestRateLimitSession:
             low_quota_threshold=5,
             rate_limit_response_codes=RATE_LIMIT_RESPONSES,
         )
+        self.mock_logger = mocker.patch.object(COMMON._logger, "warning")
 
     def test_init_creates_inner_session(self):
         self.mock_session_cls.assert_called_once()
@@ -66,6 +69,57 @@ class TestRateLimitSession:
         assert self.session._remaining == 100
         assert self.session._resets_in == 300
 
+    def test_update_quota_headers_logs_when_dropping_below_threshold(self, mocker):
+        self.session._remaining = 20  # above threshold (5)
+
+        response = mocker.MagicMock()
+        response.headers = {self.QUOTA_REMAINING_HEADER: "3", self.QUOTA_RESET_HEADER: "60"}
+        self.session._update_quota_headers(response)
+
+        self.mock_logger.assert_called_once()
+        call_args = self.mock_logger.call_args[0]
+        # Args: (format_string, remaining, threshold)
+        assert call_args[1] == 3
+        assert call_args[2] == 5
+        assert self.session._remaining == 3
+
+    def test_update_quota_headers_no_log_when_already_below_threshold(self, mocker):
+        self.session._remaining = 3  # already below threshold
+
+        response = mocker.MagicMock()
+        response.headers = {self.QUOTA_REMAINING_HEADER: "1", self.QUOTA_RESET_HEADER: "30"}
+        self.session._update_quota_headers(response)
+
+        self.mock_logger.assert_not_called()
+        assert self.session._remaining == 1
+
+    def test_update_quota_headers_no_log_when_first_update(self, mocker):
+        self.session._remaining = None  # first update, no previous value
+
+        response = mocker.MagicMock()
+        response.headers = {self.QUOTA_REMAINING_HEADER: "3", self.QUOTA_RESET_HEADER: "60"}
+        self.session._update_quota_headers(response)
+
+        self.mock_logger.assert_not_called()
+        assert self.session._remaining == 3
+
+    def test_update_quota_headers_no_log_when_crossing_from_above_to_above(self, mocker):
+        self.session._remaining = 20  # above threshold
+
+        response = mocker.MagicMock()
+        response.headers = {self.QUOTA_REMAINING_HEADER: "15", self.QUOTA_RESET_HEADER: "60"}
+        self.session._update_quota_headers(response)
+
+        self.mock_logger.assert_not_called()
+        assert self.session._remaining == 15
+
+    def test_throttle_does_not_log_when_remaining_high(self, mocker):
+        self.session._remaining = 100
+        self.session._resets_in = 60
+
+        self.session._throttle()
+        self.mock_logger.assert_not_called()
+
     def test_throttle_does_not_sleep_when_remaining_high(self):
         self.session._remaining = 100
         self.session._resets_in = 60
@@ -101,6 +155,33 @@ class TestRateLimitSession:
         call_args = mock_sleep.call_args
         sleep_time = call_args[0][0]
         assert sleep_time >= 2.0  # resets_in + some jitter
+
+    def test_throttle_logs_warning_when_throttling(self, mocker):
+        self.session._remaining = 3
+        self.session._resets_in = 2
+        mocker.patch(f"{MODULE}.time.sleep")
+
+        self.session._throttle("https://api.example.com/timesheets")
+
+        self.mock_logger.assert_called_once()
+        call_args = self.mock_logger.call_args[0]
+        # Args: (format_string, url, remaining, threshold, resets_in)
+        assert call_args[1] == "https://api.example.com/timesheets"
+        assert call_args[2] == 3
+        assert call_args[3] == 5
+        assert call_args[4] == 2
+
+    def test_throttle_logs_empty_url_when_none(self, mocker):
+        self.session._remaining = 3
+        self.session._resets_in = 2
+        mocker.patch(f"{MODULE}.time.sleep")
+
+        self.session._throttle()
+
+        self.mock_logger.assert_called_once()
+        call_args = self.mock_logger.call_args
+        log_msg = call_args[0][0]
+        assert "Throttling" in log_msg
 
     def test_throttle_clears_state_after_sleep(self, mocker):
         self.session._remaining = 3
@@ -191,6 +272,35 @@ class TestRateLimitSession:
         assert self.session._remaining == 500
         assert self.session._resets_in == 3500
 
+    @pytest.mark.parametrize("code", RATE_LIMIT_RESPONSES)
+    def test_rate_limit_logs_warning_on_retry(self, mocker, mock_response, code):
+        """A rate limit response triggers a warning log before retrying."""
+        self.mock_session.request.side_effect = [
+            mock_response(code, {self.QUOTA_RESET_HEADER: "1"}),
+            mock_response(200),
+        ]
+        mocker.patch(f"{MODULE}.time.sleep")
+
+        resp = self.session.get("https://api.example.com/timesheets")
+
+        assert resp.status_code == 200
+        assert self.mock_logger.call_count == 1
+        call_args = self.mock_logger.call_args[0]
+        # Args: (format_string, status_code, method, url, retries, max_retries, sleep_time)
+        assert call_args[1] == code
+        assert call_args[2] == "GET"
+        assert call_args[3] == "https://api.example.com/timesheets"
+        assert call_args[4] == 1
+        assert call_args[5] == 1
+
+    @pytest.mark.parametrize("code", RATE_LIMIT_RESPONSES)
+    def test_rate_limit_no_log_on_success(self, mocker, mock_response, code):
+        """A successful request does not produce a rate limit log."""
+        self.mock_session.request.return_value = mock_response(200, {self.QUOTA_REMAINING_HEADER: "100"})
+
+        self.session.get("https://example.com")
+        self.mock_logger.assert_not_called()
+
     def test_non_rate_limit_error_raises(self, mock_response):
         """Non-rate limit errors are raised normally."""
         resp_404 = mock_response(404)
@@ -201,6 +311,30 @@ class TestRateLimitSession:
             self.session.get("https://example.com")
 
         assert self.mock_session.request.call_count == 1
+
+    @pytest.mark.parametrize("code", RATE_LIMIT_RESPONSES)
+    def test_rate_limit_logs_each_retry(self, mocker, mock_response, code):
+        """Multiple rate limit retries each produce a log."""
+        self.mock_session.request.side_effect = [
+            mock_response(code, {self.QUOTA_RESET_HEADER: "1"}),
+            mock_response(code, {self.QUOTA_RESET_HEADER: "1"}),
+            mock_response(200),
+        ]
+        mocker.patch(f"{MODULE}.time.sleep")
+
+        self.session._max_retries = 2
+        self.session.get("https://example.com")
+
+        assert self.mock_logger.call_count == 2
+
+    def test_logger_is_bound_to_stderr(self):
+        """The module logger writes to stderr, not stdout."""
+        # The logger should have exactly one handler (added at module import time)
+        assert len(COMMON._logger.handlers) == 1
+        handler = COMMON._logger.handlers[0]
+        # Verify it writes to stderr
+        assert handler.stream is sys.stderr
+        assert handler.stream is not sys.stdout
 
 
 class TestApiRetry:
