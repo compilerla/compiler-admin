@@ -4,6 +4,7 @@ from datetime import datetime
 import requests
 
 from compiler_admin import __version__
+from compiler_admin.api.common import RateLimitSession, api_retry
 
 
 class TogglBase:
@@ -17,6 +18,8 @@ class TogglBase:
     API_BASE_URL = "https://api.track.toggl.com"
     API_VERSION = "api/v9"
     API_HEADERS = {"Content-Type": "application/json", "User-Agent": "compilerla/compiler-admin:{}".format(__version__)}
+    QUOTA_REMAINING_HEADER = "X-Toggl-Quota-Remaining"
+    QUOTA_RESETS_HEADER = "X-Toggl-Quota-Resets-In"
 
     def __init__(self, api_token: str, workspace_id: int, **kwargs):
         self._token = api_token
@@ -25,7 +28,13 @@ class TogglBase:
         self.headers = dict(TogglBase.API_HEADERS)
         self.headers.update(self._authorization_header())
 
-        self.session = requests.Session()
+        # Use rate-limited session with configurable parameters
+        low_quota_threshold = int(kwargs.get("low_quota_threshold", 10))
+        self.session = RateLimitSession(
+            quota_remaining_header=self.QUOTA_REMAINING_HEADER,
+            quota_resets_header=self.QUOTA_RESETS_HEADER,
+            low_quota_threshold=low_quota_threshold,
+        )
         self.session.headers.update(self.headers)
         self.timeout = int(kwargs.get("timeout", 5))
 
@@ -52,14 +61,14 @@ class TogglBase:
         """Get a fully formed and versioned URL for an endpoint within the Toggl API."""
         return "/".join((TogglBase.API_BASE_URL, self.api_url_version, self.api_url_resource, endpoint))
 
+    @api_retry(max_retries=3, base_delay=1.0)
     def _get(self, url: str, **kwargs) -> requests.Response:
         response = self.session.get(url, params=kwargs, timeout=self.timeout)
-        response.raise_for_status()
         return response
 
+    @api_retry(max_retries=3, base_delay=1.0)
     def _post(self, url: str, **kwargs) -> requests.Response:
         response = self.session.post(url, json=kwargs, timeout=self.timeout)
-        response.raise_for_status()
         return response
 
 

@@ -1,14 +1,16 @@
 from datetime import datetime
 
 import pytest
+import requests
 
 from compiler_admin import __version__
-from compiler_admin.api.toggl import TogglBase, TogglOrganization, TogglReports, TogglWorkspace, __name__ as MODULE
+from compiler_admin.api.common import RateLimitSession, __name__ as MODULE_COMMON
+from compiler_admin.api.toggl import TogglBase, TogglOrganization, TogglReports, TogglWorkspace, __name__ as MODULE_TOGGL
 
 
 @pytest.fixture(autouse=True)
 def mock_requests(mocker):
-    return mocker.patch(f"{MODULE}.requests.Session").return_value
+    return mocker.patch(f"{MODULE_TOGGL}.requests.Session").return_value
 
 
 class TestTogglBase:
@@ -58,7 +60,7 @@ class TestTogglBase:
         kwargs = dict(kwarg1=1, kwarg2="two")
         response = self.toggl._get(url, **kwargs)
 
-        mock_requests.get.assert_called_once_with(url, params=kwargs, timeout=self.toggl.timeout)
+        mock_requests.request.assert_called_once_with("GET", url, params=kwargs, timeout=self.toggl.timeout)
         response.raise_for_status.assert_called_once()
 
     def test_post(self, mock_requests):
@@ -66,7 +68,7 @@ class TestTogglBase:
         kwargs = dict(kwarg1=1, kwarg2="two")
         response = self.toggl._post(url, **kwargs)
 
-        mock_requests.post.assert_called_once_with(url, json=kwargs, timeout=self.toggl.timeout)
+        mock_requests.request.assert_called_once_with("POST", url, json=kwargs, timeout=self.toggl.timeout)
         response.raise_for_status.assert_called_once()
 
 
@@ -143,8 +145,8 @@ class TestTogglReports:
         end = datetime(2024, 6, 30)
         self.toggl.detailed_time_entries(start, end)
 
-        mock_requests.post.assert_called_once()
-        assert mock_requests.post.call_args.kwargs["timeout"] == 30
+        mock_requests.request.assert_called_once()
+        assert mock_requests.request.call_args.kwargs["timeout"] == 30
 
     def test_list_clients(self, mocker):
         url = "https://api.track.toggl.com/reports/api/v3/workspace/1234/filters/clients"
@@ -217,3 +219,261 @@ class TestTogglWorkspace:
 
         self.toggl.make_api_url.assert_called_once_with("preferences")
         self.post_spy.assert_called_once_with(url, **prefs)
+
+
+class TestTogglBaseRateLimit:
+    """Tests that TogglBase uses the rate-limited session.
+
+    Patch requests.Session so TogglRateLimitSession wraps the mock.
+    Configure mock.request() to return the right responses.
+    """
+
+    @pytest.fixture(autouse=True)
+    def setup(self, mocker, mock_response):
+        self.mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        self.mock_session = self.mock_session_cls.return_value
+        self.mock_session.headers = {"Content-Type": "application/json"}
+        self.mock_session.request.return_value = mock_response(200)
+
+    def test_creates_rate_limited_session(self):
+        TogglBase("token", 1234)
+        self.mock_session_cls.assert_called_once()
+
+    def test_sets_headers_on_session(self):
+        base = TogglBase("token", 1234)
+        assert "Authorization" in base.session.headers
+        assert base.session.headers["Content-Type"] == "application/json"
+
+    def test_custom_timeout(self):
+        base = TogglBase("token", 1234, timeout=10)
+        assert base.timeout == 10
+
+    def test_custom_low_quota_threshold(self):
+        base = TogglBase("token", 1234, low_quota_threshold=25)
+        assert base.session._low_quota_threshold == 25
+
+    def test_get_calls_session_get(self):
+        base = TogglBase("token", 1234)
+        base._get("https://example.com", kwarg=1)
+        self.mock_session.request.assert_called_once_with("GET", "https://example.com", params={"kwarg": 1}, timeout=5)
+
+    def test_post_calls_session_post(self):
+        base = TogglBase("token", 1234)
+        base._post("https://example.com", kwarg=1)
+        self.mock_session.request.assert_called_once_with("POST", "https://example.com", json={"kwarg": 1}, timeout=5)
+
+    def test_500_triggers_retry(self, mocker, mock_response):
+        """TogglBase._get should retry on 500 errors."""
+        resp_500 = mock_response(500)
+        resp_500.raise_for_status.side_effect = requests.HTTPError(response=resp_500)
+
+        resp_200 = mock_response(200)
+        resp_200.raise_for_status = mocker.MagicMock()  # no-op
+
+        self.mock_session.request.side_effect = [resp_500, resp_200]
+
+        base = TogglBase("token", 1234)
+        resp = base._get("https://example.com/projects")
+        assert resp.status_code == 200
+        assert self.mock_session.request.call_count == 2
+
+    def test_404_does_not_retry(self, mock_response):
+        resp_404 = mock_response(404)
+        resp_404.raise_for_status.side_effect = requests.HTTPError(response=resp_404)
+
+        self.mock_session.request.return_value = resp_404
+
+        base = TogglBase("token", 1234)
+
+        with pytest.raises(requests.HTTPError):
+            base._get("https://example.com/projects")
+        assert self.mock_session.request.call_count == 1
+
+
+class TestTogglOrganizationRateLimit:
+    """TogglOrganization should use the rate-limited session."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, mocker, mock_response):
+        self.mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        self.mock_session = self.mock_session_cls.return_value
+        self.mock_session.headers = {}
+        self.mock_session.request.return_value = mock_response(200)
+
+    def test_get_groups(self):
+        org = TogglOrganization("token", 1234, 5678)
+        org.get_groups()
+        assert self.mock_session.request.called
+
+    def test_get_users(self):
+        org = TogglOrganization("token", 1234, 5678)
+        org.get_users()
+        assert self.mock_session.request.called
+
+
+class TestTogglReportsRateLimit:
+    """TogglReports should use the rate-limited session."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, mocker, mock_response):
+        self.mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        self.mock_session = self.mock_session_cls.return_value
+        self.mock_session.headers = {}
+        self.mock_session.request.return_value = mock_response(200)
+
+    def test_list_clients(self):
+        reports = TogglReports("token", 1234)
+        reports.list_clients(ids=[1])
+        assert self.mock_session.request.called
+
+    def test_list_projects(self):
+        reports = TogglReports("token", 1234)
+        reports.list_projects()
+        assert self.mock_session.request.called
+
+    def test_list_project_users(self):
+        reports = TogglReports("token", 1234)
+        reports.list_project_users()
+        assert self.mock_session.request.called
+
+
+class TestTogglWorkspaceRateLimit:
+    """TogglWorkspace should use the rate-limited session."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, mocker, mock_response):
+        self.mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        self.mock_session = self.mock_session_cls.return_value
+        self.mock_session.headers = {}
+        self.mock_session.request.return_value = mock_response(200)
+
+    def test_get_projects(self):
+        ws = TogglWorkspace("token", 1234)
+        ws.get_projects()
+        assert self.mock_session.request.called
+
+    def test_get_project_users(self):
+        ws = TogglWorkspace("token", 1234)
+        ws.get_project_users()
+        assert self.mock_session.request.called
+
+    def test_get_clients(self):
+        ws = TogglWorkspace("token", 1234)
+        ws.get_clients()
+        assert self.mock_session.request.called
+
+    def test_get_users(self):
+        ws = TogglWorkspace("token", 1234)
+        ws.get_users()
+        assert self.mock_session.request.called
+
+    def test_update_preferences(self):
+        ws = TogglWorkspace("token", 1234)
+        ws.update_preferences(report_locked_at="2025-01-01")
+        assert self.mock_session.request.called
+
+
+class TestEndToEndFlow:
+    """Integration-style tests that verify the full rate-limiting flow.
+
+    low quota → throttle → 402 → retry
+    """
+
+    QUOTA_REMAINING_HEADER = "X-Quota-Remaining"
+    QUOTA_RESETS_HEADER = "X-Quota-Resets"
+
+    def test_low_quota_triggers_throttle_before_request(self, mocker, mock_response):
+        """When remaining quota is low, the session sleeps before making a request."""
+        mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        mock_session = mock_session_cls.return_value
+        mock_session.request.return_value = mock_response(200)
+
+        session = RateLimitSession(self.QUOTA_REMAINING_HEADER, self.QUOTA_RESETS_HEADER, low_quota_threshold=10)
+        session._remaining = 5
+        session._resets_in = 1
+        session._session = mock_session
+
+        mock_sleep = mocker.patch(f"{MODULE_COMMON}.time.sleep")
+        session.get("https://example.com")
+
+        assert mock_sleep.call_count == 1
+        assert mock_session.request.call_count == 1
+
+    def test_402_then_success_flow(self, mocker, mock_response):
+        """Full flow: request → 402 → sleep → retry → success."""
+        mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        mock_session = mock_session_cls.return_value
+        resp_402 = mock_response(402, {self.QUOTA_REMAINING_HEADER: "0", self.QUOTA_RESETS_HEADER: "1"})
+        resp_200 = mock_response(200, {self.QUOTA_REMAINING_HEADER: "500", self.QUOTA_RESETS_HEADER: "3600"})
+
+        mock_session.request.side_effect = [resp_402, resp_200]
+
+        session = RateLimitSession(self.QUOTA_REMAINING_HEADER, self.QUOTA_RESETS_HEADER)
+        session._session = mock_session
+
+        mock_sleep = mocker.patch(f"{MODULE_COMMON}.time.sleep")
+        resp = session.get("https://example.com")
+
+        assert resp.status_code == 200
+        assert mock_session.request.call_count == 2
+        assert mock_sleep.call_count == 1
+        assert session._remaining == 500  # updated from 200 response
+
+    def test_paging_with_rate_limit_headers(self, mocker, mock_response):
+        """Simulate a paged request where quota headers are tracked across pages."""
+        mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        mock_session = mock_session_cls.return_value
+
+        responses = []
+        for i in range(5):
+            resp = mock_response(
+                200,
+                {
+                    self.QUOTA_REMAINING_HEADER: str(600 - i * 100),
+                    self.QUOTA_RESETS_HEADER: "3600",
+                },
+            )
+            resp.json.return_value = [{"id": i, "name": f"Project {i}"}]
+            responses.append(resp)
+
+        mock_session.request.side_effect = responses
+
+        session = RateLimitSession(self.QUOTA_REMAINING_HEADER, self.QUOTA_RESETS_HEADER)
+        session._session = mock_session
+
+        with mocker.patch(f"{MODULE_COMMON}.time.sleep"):
+            for i in range(5):
+                resp = session.post("https://example.com/filters/projects")
+                assert resp.json() == [{"id": i, "name": f"Project {i}"}]
+
+        assert session._remaining == 200
+        assert session._resets_in == 3600
+
+    def test_500_retry_then_success(self, mocker, mock_response):
+        """A 500 error triggers retry via the decorator, then succeeds."""
+        mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        mock_session = mock_session_cls.return_value
+        resp_500 = mock_response(500)
+        resp_500.raise_for_status.side_effect = requests.HTTPError(response=resp_500)
+        resp_200 = mock_response(200)
+        resp_200.raise_for_status = mocker.MagicMock()
+
+        mock_session.request.side_effect = [resp_500, resp_200]
+
+        base = TogglBase("token", 1234)
+        resp = base._get("https://example.com/projects")
+        assert resp.status_code == 200
+        assert mock_session.request.call_count == 2
+
+    def test_402_not_retried_by_decorator(self, mocker, mock_response):
+        """402 is handled by the session, not the retry decorator."""
+        mock_session_cls = mocker.patch(f"{MODULE_TOGGL}.requests.Session")
+        mock_session = mock_session_cls.return_value
+        resp_402 = mock_response(402, {TogglBase.QUOTA_RESETS_HEADER: "1"})
+
+        mock_session.request.return_value = resp_402
+
+        base = TogglBase("token", 1234)
+        resp = base._get("https://example.com/projects")
+        assert resp.status_code == 402
+        assert mock_session.request.call_count == 2
