@@ -315,6 +315,38 @@ class TogglWorkspace(TogglBase):
 
         return self._get(url, **kwargs)
 
+    def get_project_users_paginated(
+        self,
+        project_ids: list[int],
+        page: int = 1,
+        show_inactive: bool = False,
+        users_per_project: int | None = None,
+    ) -> requests.Response:
+        """Request a paginated list of project users from the Toggl workspace.
+
+        See https://engineering.toggl.com/docs/track/api/workspaces/#post-get-workspace-project-users-paginated.
+
+        Returns richer data than the unpaginated endpoint, including user_name,
+        avatar_url, is_active, workspace_user_id, and workspace_user_*.
+
+        Args:
+            project_ids: List of project IDs to filter by.
+            page: Page number (default 1).
+            show_inactive: Whether to include inactive users (default False).
+            users_per_project: Number of users per project.
+
+        Returns:
+            response (requests.Response): The HTTP response.
+        """
+        url = self.make_api_url("project_users/paginated")
+        params: dict[str, object] = {"page": page, "project_ids": project_ids}
+        if show_inactive:
+            params["show_inactive"] = show_inactive
+        if users_per_project is not None:
+            params["users_per_project"] = users_per_project
+
+        return self._post(url, **params)
+
     def get_clients(self, **kwargs) -> requests.Response:
         """Request a list of clients from the Toggl workspace.
 
