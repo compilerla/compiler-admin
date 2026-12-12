@@ -303,7 +303,7 @@ class TogglWorkspace(TogglBase):
     def get_project_users(self, **kwargs) -> requests.Response:
         """Request a list of project users from the Toggl workspace.
 
-        See https://engineering.toggl.com/docs/track/api/workspaces/#get-get-workspace-project-users.
+        See https://engineering.toggl.com/docs/track/api/projects/#get-get-workspace-projects-users.
 
         Args:
             **kwargs: Additional query parameters passed to the API.

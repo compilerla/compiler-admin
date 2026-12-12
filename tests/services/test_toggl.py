@@ -403,44 +403,32 @@ class TestTogglUtils:
         )
 
     def test_get_project_users(self, mocker):
-        first_page = [
+        """Test with multiple projects resolved from client_ids."""
+        all_users = [
             {
                 "id": i,
-                "project_id": 11,
+                "project_id": 11 if i <= 50 else 22,
                 "user_id": i * 10,
                 "workspace_id": 1,
                 "rate": 120,
                 "labor_cost": 80,
                 "user_name": f"User {i}",
             }
-            for i in range(1, 101)
+            for i in range(1, 52)
         ]
-        second_page = [
-            {
-                "id": 101,
-                "project_id": 11,
-                "user_id": 1010,
-                "workspace_id": 1,
-                "rate": 120,
-                "labor_cost": 80,
-                "user_name": "User 101",
-            }
-        ]
-        response1 = mocker.Mock(json=mocker.Mock(return_value=first_page))
-        response2 = mocker.Mock(json=mocker.Mock(return_value=second_page))
-        self.utils.api_workspace.get_project_users_paginated.side_effect = [response1, response2]
+        resp = mocker.Mock(json=mocker.Mock(return_value=all_users))
+        self.utils.api_workspace.get_project_users.return_value = resp
         # Mock the reports API to resolve client projects
-        self.utils.api_reports.list_projects.return_value = mocker.Mock(json=[{"id": 11}])
-
-        output = self.utils.get_project_users(client_ids=[1], project_ids=[11])
-
-        assert len(output) == 101
-        assert self.utils.api_workspace.get_project_users_paginated.call_count == 2
-        assert self.utils.api_workspace.get_project_users_paginated.call_args_list[0] == mocker.call(
-            project_ids=[11],
-            page=1,
-            users_per_project=100,
+        self.utils.api_reports.list_projects.return_value = mocker.Mock(
+            json=mocker.Mock(return_value=[{"id": 11}, {"id": 22}])
         )
+
+        output = self.utils.get_project_users(client_ids=[1])
+
+        assert len(output) == 51
+        # Should call get_project_users once with all project IDs as comma-separated string
+        assert self.utils.api_workspace.get_project_users.call_count == 1
+        assert self.utils.api_workspace.get_project_users.call_args == mocker.call(project_ids="11,22")
 
     def test_get_project_users_no_filter_uses_active_projects(self, mocker):
         """When no filters are given, only active projects are queried."""
@@ -455,23 +443,26 @@ class TestTogglUtils:
                         "project_id": 1,
                         "user_id": 1,
                         "workspace_id": 1,
-                    }
+                    },
+                    {
+                        "id": 2,
+                        "project_id": 2,
+                        "user_id": 2,
+                        "workspace_id": 1,
+                    },
                 ]
             )
         )
-        self.utils.api_workspace.get_project_users_paginated.return_value = page_resp
+        self.utils.api_workspace.get_project_users.return_value = page_resp
 
         output = self.utils.get_project_users()
 
         # Should call list_projects with is_active=True and page_size=200
         self.utils.api_reports.list_projects.assert_called_once_with(is_active=True, page_size=200)
-        # Should use the active project IDs
-        self.utils.api_workspace.get_project_users_paginated.assert_called_once_with(
-            project_ids=[1, 2],
-            page=1,
-            users_per_project=100,
-        )
-        assert len(output) == 1
+        # Should call get_project_users once with all active project IDs
+        assert self.utils.api_workspace.get_project_users.call_count == 1
+        assert self.utils.api_workspace.get_project_users.call_args == mocker.call(project_ids="1,2")
+        assert len(output) == 2
 
     def test_get_clients_paging(self, mocker):
         first_page = [{"id": 1, "name": "Client A"}, {"id": 2, "name": "Client B"}]

@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import sys
 from datetime import datetime
@@ -11,6 +12,11 @@ import compiler_admin.services.files as files
 from compiler_admin.api.toggl import TogglOrganization, TogglReports, TogglWorkspace
 from compiler_admin.services.google import GoogleAccount
 from compiler_admin.services.time import TimeSummary
+
+_logger = logging.getLogger(__name__)
+if not _logger.handlers:
+    _logger.addHandler(logging.StreamHandler(sys.stderr))
+    _logger.setLevel(logging.INFO)
 
 GROUPS = dict(contractors="Contractors", service_accounts="Service Accounts", staff="Staff", partners="Partners")
 
@@ -521,8 +527,12 @@ class TogglUtils(TogglService):
     def get_project_users(self, client_ids: list[int] | None = None, project_ids: list[int] | None = None) -> list[dict]:
         """Get all project users from the Toggl workspace using the Track API.
 
-        Uses the Track API paginated endpoint to retrieve project-user assignments
-        including rate and labor cost.
+        Uses the non-paginated GET /project_users endpoint with project_ids filter
+        to retrieve project-user assignments including rate and labor cost.
+
+        The paginated POST /project_users/paginated endpoint was found to return
+        ALL workspace project users regardless of the project_ids filter, so we
+        use the non-paginated GET /project_users?project_ids=X endpoint instead.
 
         Args:
             client_ids: Optional client IDs to filter by.
@@ -532,38 +542,35 @@ class TogglUtils(TogglService):
             list[dict]: List of project-user records.
         """
         results: list[dict] = []
-        page = 1
-        users_per_project = 100  # API default — enough for ~23 users/project
 
-        # The paginated endpoint requires project_ids in the body.
+        # Resolve the list of project IDs to query.
         # If client_ids is provided without project_ids, we first need to
         # resolve the client's projects to pass as project_ids.
-        ids_to_pass = project_ids
+        ids_to_query: list[int] | None = project_ids
         if client_ids is not None and project_ids is None:
             # Resolve client projects via the Reports API
-            ids_to_pass = [p["id"] for p in self.api_reports.list_projects(client_ids=client_ids, page_size=200).json()]
-        if ids_to_pass is None:
+            _logger.info("Resolving projects for client_ids=%s", client_ids)
+            client_projects = self.api_reports.list_projects(client_ids=client_ids, page_size=200).json()
+            _logger.info("Resolved %d projects for client_ids=%s", len(client_projects), client_ids)
+            ids_to_query = [p["id"] for p in client_projects]
+        if ids_to_query is None:
             # No filter — only fetch active projects to avoid hitting rate limits
             # on archived projects that have no users.
+            _logger.info("Fetching active projects (no filter provided)")
             active_projects = self.api_reports.list_projects(is_active=True, page_size=200).json()
-            ids_to_pass = [p["id"] for p in active_projects]
+            _logger.info("Found %d active projects", len(active_projects))
+            ids_to_query = [p["id"] for p in active_projects]
 
-        while True:
-            response = self.api_workspace.get_project_users_paginated(
-                project_ids=ids_to_pass, page=page, users_per_project=users_per_project
-            )
-            data = response.json()
+        project_ids_str = ",".join(str(pid) for pid in ids_to_query)
+        _logger.info("Fetching project users for %d projects: %s", len(ids_to_query), project_ids_str)
 
-            if not data:
-                break
-
-            results.extend(self._normalize_int_fields(data, self.PROJECT_USER_INT_FIELDS))
-
-            # The API returns a list; stop when we get fewer items than users_per_project
-            if len(data) < users_per_project:
-                break
-
-            page += 1
+        # Use GET /project_users?project_ids=X (comma-separated, plural).
+        # The paginated POST endpoint was found to ignore project_ids and return
+        # all workspace project users, causing ~590 requests for 21 projects.
+        response = self.api_workspace.get_project_users(project_ids=project_ids_str)
+        data = response.json()
+        _logger.info("Got %d project users for %d projects", len(data), len(ids_to_query))
+        results.extend(self._normalize_int_fields(data, self.PROJECT_USER_INT_FIELDS))
 
         return results
 
