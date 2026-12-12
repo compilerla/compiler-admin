@@ -166,11 +166,11 @@ class TestRateLimitSession:
 
         self.mock_warn_logger.assert_called_once()
         call_args = self.mock_warn_logger.call_args[0]
-        # Args: (format_string, url, remaining, threshold, resets_in)
+        # Args: (format_string, url, remaining, threshold, resets_in_formatted)
         assert call_args[1] == "https://api.example.com/timesheets"
         assert call_args[2] == 3
         assert call_args[3] == 5
-        assert call_args[4] == 2
+        assert call_args[4] == "0m 2s"
 
     def test_throttle_logs_empty_url_when_none(self, mocker):
         self.session._remaining = 3
@@ -347,9 +347,9 @@ class TestRateLimitSession:
 
         self.mock_info_logger.assert_called_once()
         call_args = self.mock_info_logger.call_args[0]
-        assert call_args[0] == "Quota: %d remaining, resets in %ss"
+        assert call_args[0] == "Quota: %d remaining, resets in %s"
         assert call_args[1] == 500
-        assert call_args[2] == "3600"
+        assert call_args[2] == "60m 0s"
 
     def test_initial_quota_not_logged_on_subsequent_requests(self, mocker, mock_response):
         """Subsequent responses with quota headers do not re-log the initial state."""

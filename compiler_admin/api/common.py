@@ -16,6 +16,13 @@ if not _logger.handlers:
     _logger.setLevel(logging.INFO)
 
 
+def _format_duration(seconds: int) -> str:
+    """Format seconds as minutes and seconds, e.g. 2386 -> '39m 46s'."""
+    minutes = seconds // 60
+    secs = seconds % 60
+    return f"{minutes}m {secs}s"
+
+
 def api_retry(max_retries: int = 3, base_delay: float = 1.0, jitter_range: float = 0.5):
     """Decorator for API calls to retry on transient errors with exponential backoff.
 
@@ -118,11 +125,11 @@ class RateLimitSession:
         if self._remaining is not None and self._remaining <= self._low_quota_threshold and self._resets_in is not None:
             total_sleep = self._resets_in + self._jitter_range
             _logger.warning(
-                "Throttling %s: %d quota remaining (threshold=%d), " "sleeping %ds until reset",
+                "Throttling %s: %d quota remaining (threshold=%d), " "sleeping %s until reset",
                 url,
                 self._remaining,
                 self._low_quota_threshold,
-                self._resets_in,
+                _format_duration(self._resets_in),
             )
             self._sleep_with_progress(total_sleep, prefix=f"Throttling {url}:")
             self._remaining = None
@@ -163,14 +170,15 @@ class RateLimitSession:
                     sleep_time = int(reset_in) + random.uniform(0, self._jitter_range)
                 else:
                     sleep_time = 60  # fallback: wait 60s if header is missing
+                sleep_seconds = int(sleep_time)
                 _logger.warning(
-                    "Rate limit hit (%d) on %s %s, retry %d/%d after %.1fs sleep",
+                    "Rate limit hit (%d) on %s %s, retry %d/%d after %s sleep",
                     response.status_code,
                     method,
                     url,
                     retries,
                     self._max_retries,
-                    sleep_time,
+                    _format_duration(sleep_seconds),
                 )
                 self._sleep_with_progress(
                     sleep_time,
@@ -187,10 +195,11 @@ class RateLimitSession:
         if remaining is not None:
             remaining = int(remaining)
             if self._remaining is None:
+                resets_str = _format_duration(int(resets_in)) if resets_in is not None else "unknown"
                 _logger.info(
-                    "Quota: %d remaining, resets in %ss",
+                    "Quota: %d remaining, resets in %s",
                     remaining,
-                    resets_in if resets_in is not None else "unknown",
+                    resets_str,
                 )
             if (
                 self._remaining is not None
