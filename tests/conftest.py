@@ -163,6 +163,19 @@ def mock_gam_gyb(mocker):
 
 
 @pytest.fixture
+def mock_response(mocker):
+    """Create a MagicMock response with the given status code and optional headers."""
+
+    def _response(status_code, headers=None):
+        resp = mocker.MagicMock(status_code=status_code)
+        if headers is not None:
+            resp.headers = headers
+        return resp
+
+    return _response
+
+
+@pytest.fixture
 def cli_runner():
     return CliRunner()
 

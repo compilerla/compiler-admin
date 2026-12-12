@@ -4,6 +4,7 @@ from datetime import datetime
 import requests
 
 from compiler_admin import __version__
+from compiler_admin.api.common import RateLimitSession, api_retry
 
 
 class TogglBase:
@@ -17,6 +18,8 @@ class TogglBase:
     API_BASE_URL = "https://api.track.toggl.com"
     API_VERSION = "api/v9"
     API_HEADERS = {"Content-Type": "application/json", "User-Agent": "compilerla/compiler-admin:{}".format(__version__)}
+    QUOTA_REMAINING_HEADER = "X-Toggl-Quota-Remaining"
+    QUOTA_RESETS_HEADER = "X-Toggl-Quota-Resets-In"
 
     def __init__(self, api_token: str, workspace_id: int, **kwargs):
         self._token = api_token
@@ -25,7 +28,13 @@ class TogglBase:
         self.headers = dict(TogglBase.API_HEADERS)
         self.headers.update(self._authorization_header())
 
-        self.session = requests.Session()
+        # Use rate-limited session with configurable parameters
+        low_quota_threshold = int(kwargs.get("low_quota_threshold", 10))
+        self.session = RateLimitSession(
+            quota_remaining_header=self.QUOTA_REMAINING_HEADER,
+            quota_resets_header=self.QUOTA_RESETS_HEADER,
+            low_quota_threshold=low_quota_threshold,
+        )
         self.session.headers.update(self.headers)
         self.timeout = int(kwargs.get("timeout", 5))
 
@@ -52,14 +61,14 @@ class TogglBase:
         """Get a fully formed and versioned URL for an endpoint within the Toggl API."""
         return "/".join((TogglBase.API_BASE_URL, self.api_url_version, self.api_url_resource, endpoint))
 
+    @api_retry(max_retries=3, base_delay=1.0)
     def _get(self, url: str, **kwargs) -> requests.Response:
         response = self.session.get(url, params=kwargs, timeout=self.timeout)
-        response.raise_for_status()
         return response
 
+    @api_retry(max_retries=3, base_delay=1.0)
     def _post(self, url: str, **kwargs) -> requests.Response:
         response = self.session.post(url, json=kwargs, timeout=self.timeout)
-        response.raise_for_status()
         return response
 
 
@@ -294,7 +303,7 @@ class TogglWorkspace(TogglBase):
     def get_project_users(self, **kwargs) -> requests.Response:
         """Request a list of project users from the Toggl workspace.
 
-        See https://engineering.toggl.com/docs/track/api/workspaces/#get-get-workspace-project-users.
+        See https://engineering.toggl.com/docs/track/api/projects/#get-get-workspace-projects-users.
 
         Args:
             **kwargs: Additional query parameters passed to the API.
@@ -305,6 +314,38 @@ class TogglWorkspace(TogglBase):
         url = self.make_api_url("project_users")
 
         return self._get(url, **kwargs)
+
+    def get_project_users_paginated(
+        self,
+        project_ids: list[int],
+        page: int = 1,
+        show_inactive: bool = False,
+        users_per_project: int | None = None,
+    ) -> requests.Response:
+        """Request a paginated list of project users from the Toggl workspace.
+
+        See https://engineering.toggl.com/docs/track/api/workspaces/#post-get-workspace-project-users-paginated.
+
+        Returns richer data than the unpaginated endpoint, including user_name,
+        avatar_url, is_active, workspace_user_id, and workspace_user_*.
+
+        Args:
+            project_ids: List of project IDs to filter by.
+            page: Page number (default 1).
+            show_inactive: Whether to include inactive users (default False).
+            users_per_project: Number of users per project.
+
+        Returns:
+            response (requests.Response): The HTTP response.
+        """
+        url = self.make_api_url("project_users/paginated")
+        params: dict[str, object] = {"page": page, "project_ids": project_ids}
+        if show_inactive:
+            params["show_inactive"] = show_inactive
+        if users_per_project is not None:
+            params["users_per_project"] = users_per_project
+
+        return self._post(url, **params)
 
     def get_clients(self, **kwargs) -> requests.Response:
         """Request a list of clients from the Toggl workspace.
@@ -321,14 +362,23 @@ class TogglWorkspace(TogglBase):
 
         return self._get(url, **kwargs)
 
-    def get_users(self, **kwargs) -> requests.Response:
+    def get_users(self, exclude_deleted: bool = False, **kwargs) -> requests.Response:
         """Request a list of users from the Toggl workspace.
 
+        Returns full user information including email, name, avatar, rate, labor cost,
+        role, timezone, and group membership.
+
         See https://engineering.toggl.com/docs/track/api/workspaces/#get-get-workspace-users.
+
+        Args:
+            exclude_deleted: Whether to exclude deleted records (default False).
+            **kwargs: Additional query parameters passed to the API.
 
         Returns:
             response (requests.Response): The HTTP response.
         """
+        if exclude_deleted:
+            kwargs["exclude_deleted"] = "true"
         url = self.make_api_url("users")
 
         return self._get(url, **kwargs)
