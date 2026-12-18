@@ -202,13 +202,43 @@ class TestTogglWorkspace:
     def test_api_url_resource(self):
         assert self.toggl.api_url_resource == "workspaces/1234"
 
-    def test_get_users(self):
-        url = self.toggl.make_api_url("users")
-        kwargs = dict(kwarg1=1, kwarg2="two")
+    def test_get_users(self, mocker):
+        items = [{"id": 1, "email": "user@example.com"}]
+        mock_resp = mocker.Mock()
+        mock_resp.json.return_value = {"items": items}
+        self.toggl._get = mocker.Mock(return_value=mock_resp)
 
-        self.toggl.get_users(**kwargs)
+        url = f"https://api.track.toggl.com/api/v9/organizations/{self.toggl.organization_id}/workspaces/{self.toggl.workspace_id}/workspace_users"  # noqa: E501
 
-        self.get_spy.assert_called_once_with(url, **kwargs)
+        result = self.toggl.get_users(kwarg1=1)
+
+        assert result is mock_resp
+        self.toggl._get.assert_called_once_with(url, kwarg1=1)
+
+    def test_get_users__active(self, mocker):
+        items = [{"id": 1, "email": "user@example.com"}]
+        mock_resp = mocker.Mock()
+        mock_resp.json.return_value = {"items": items}
+        self.toggl._get = mocker.Mock(return_value=mock_resp)
+
+        result = self.toggl.get_users(active=True)
+
+        assert result is mock_resp
+        self.toggl._get.assert_called_once()
+        call_kwargs = self.toggl._get.call_args[1]
+        assert call_kwargs["active"] is True
+
+    def test_get_users__active_false(self, mocker):
+        items = [{"id": 1, "email": "user@example.com"}]
+        mock_resp = mocker.Mock()
+        mock_resp.json.return_value = {"items": items}
+        self.toggl._get = mocker.Mock(return_value=mock_resp)
+
+        result = self.toggl.get_users(active=False)
+
+        assert result is mock_resp
+        call_kwargs = self.toggl._get.call_args[1]
+        assert call_kwargs["active"] is False
 
     def test_update_preferences(self, mocker, mock_requests):
         url = "http://fake.url"
