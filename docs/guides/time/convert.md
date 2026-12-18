@@ -68,3 +68,7 @@ compiler-admin time convert \
   --output harvest.csv \
   --client "Specific Client Name"
 ```
+
+## Tags Column
+
+When converting from Toggl to Harvest or Justworks, the `Tags` column from the Toggl export is ignored. Harvest and Justworks do not use Toggl tags, so they are not included in the converted output. The Tags column is preserved only in raw Toggl downloads.

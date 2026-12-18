@@ -51,3 +51,19 @@ To download all billable time entries for Project ID `12345` and `67890` for the
 ```console
 compiler-admin time download -p 12345 -p 67890
 ```
+
+## Output Columns
+
+The downloaded CSV includes the following columns:
+
+- `Email` — User's email address
+- `Project` — Project name
+- `Task` — Task name (if assigned)
+- `Client` — Client name
+- `Start date` — Entry start date
+- `Start time` — Entry start time
+- `Duration` — Entry duration
+- `Description` — Entry description
+- `Tags` — Comma-separated tag names (if any)
+
+The `Tags` column is included in all downloads. It is ignored by the Harvest conversion step since Harvest does not use Toggl tags.
