@@ -28,6 +28,8 @@ def toggl(format: int = Format.BASIC, inactive: bool = False, account_type: str 
     if account_type and account_type not in GROUPS:
         raise ValueError(f"Unexpected account_type: {account_type}")
 
+    active = not inactive
+
     group_filter = []
     group_name = GROUPS.get(account_type)
     if group_name:
@@ -35,7 +37,7 @@ def toggl(format: int = Format.BASIC, inactive: bool = False, account_type: str 
         group_filter.append(group["group_id"])
 
     click.echo("Getting all Toggl users...", err=True)
-    users = api.get_organization_users(inactive=inactive, groups=group_filter, **kwargs)
+    users = api.get_workspace_users(active=active, groups=group_filter, **kwargs)
     click.echo(f"Got {len(users)} Users", err=True)
 
     stdout = click.get_text_stream("stdout")
@@ -43,15 +45,26 @@ def toggl(format: int = Format.BASIC, inactive: bool = False, account_type: str 
     if format == Format.CSV:
         columns += [
             "name",
+            "at",
             "id",
             "user_id",
-            "role_id",
-            "organization_id",
+            "uid",
+            "workspace_id",
+            "wid",
+            "group_ids",
+            "role",
+            "labor_cost",
+            "labor_cost_last_updated",
+            "rate",
+            "rate_last_updated",
+            "timezone",
+            "active",
             "inactive",
-            "joined",
-            "can_edit_email",
             "2fa_enabled",
-            "avatar_url",
+            "admin",
+            "organization_admin",
+            "workspace_admin",
+            "avatar_file_name",
         ]
 
     if format in [Format.BASIC, Format.CSV]:
