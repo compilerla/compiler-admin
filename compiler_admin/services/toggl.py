@@ -613,7 +613,6 @@ class TogglUsers(TogglService):
     def get_workspace_users(
         self,
         active: bool | None = None,
-        exclude_deleted: bool = True,
         groups: list[int] | None = None,
         **kwargs,
     ) -> list[dict]:
@@ -625,7 +624,6 @@ class TogglUsers(TogglService):
         Args:
             active: Filter by active status. True for active only, False for inactive,
                     None for all.
-            exclude_deleted: Whether to exclude deleted records (default False).
             groups: Optional list of Toggl group IDs, returning only users in those groups.
             **kwargs: Additional query parameters passed to the API.
 
@@ -634,12 +632,11 @@ class TogglUsers(TogglService):
         """
         extra: dict[str, object] = {}
         if active is not None:
-            extra["active_status"] = "active" if active else "inactive"
-        if exclude_deleted:
-            extra["exclude_deleted"] = "true"
+            extra["active"] = active
         if groups is not None:
             extra["groups"] = ",".join(str(g) for g in groups)
 
-        combined = {**extra, **kwargs}
-        response = self.api_workspace.get_users(**combined)
-        return response.json()
+        combined = {k: v for k, v in {**extra, **kwargs}.items() if k not in ("page", "per_page")}
+        fetch = lambda **kw: self.api_workspace.get_users(**combined, **kw)  # noqa: E731
+        extract = lambda d: d.get("items", d) if isinstance(d, dict) else d  # noqa: E731
+        return self._paginate_page(fetch, {}, extract_data=extract, per_page=100)

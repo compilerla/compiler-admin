@@ -347,14 +347,44 @@ class TestTogglUsers:
         self.users.api_organization.get_users.assert_called_once_with(**call_kwargs)
 
     def test_get_workspace_users(self, mocker):
-        data = {"user": "name"}
-        self.users.api_workspace.get_users.return_value = mocker.Mock(json=mocker.Mock(return_value=data))
-        kwargs = dict(exclude_deleted="true", kwarg1=1, kwarg2="two")
+        items = [{"id": 1, "email": "user@example.com"}]
+        self.users.api_workspace.get_users.return_value = mocker.Mock(json=mocker.Mock(return_value={"items": items}))
+        kwargs = dict(kwarg1=1, kwarg2="two")
 
         output = self.users.get_workspace_users(**kwargs)
 
-        assert output == data
-        self.users.api_workspace.get_users.assert_called_once_with(**kwargs)
+        assert output == items
+        self.users.api_workspace.get_users.assert_called_once_with(
+            **kwargs,
+            page=1,
+            per_page=100,
+        )
+
+    def test_get_workspace_users__active(self, mocker):
+        items = [{"id": 1, "email": "user@example.com"}]
+        self.users.api_workspace.get_users.return_value = mocker.Mock(json=mocker.Mock(return_value={"items": items}))
+
+        output = self.users.get_workspace_users(active=True)
+
+        assert output == items
+        self.users.api_workspace.get_users.assert_called_once_with(
+            active=True,
+            page=1,
+            per_page=100,
+        )
+
+    def test_get_workspace_users__groups(self, mocker):
+        items = [{"id": 1, "email": "user@example.com"}]
+        self.users.api_workspace.get_users.return_value = mocker.Mock(json=mocker.Mock(return_value={"items": items}))
+
+        output = self.users.get_workspace_users(groups=[1234, 5678])
+
+        assert output == items
+        self.users.api_workspace.get_users.assert_called_once_with(
+            groups="1234,5678",
+            page=1,
+            per_page=100,
+        )
 
 
 class TestTogglUtils:
