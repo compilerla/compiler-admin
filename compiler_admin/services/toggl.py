@@ -96,6 +96,9 @@ class TogglTime(TogglService):
     # input columns needed for conversion
     TOGGL_COLUMNS = ["Email", "Project", "Task", "Client", "Start date", "Start time", "Duration", "Description"]
 
+    # download output columns (includes Tags from Toggl detailed report)
+    TOGGL_DOWNLOAD_COLUMNS = TOGGL_COLUMNS + ["Tags"]
+
     # default output CSV columns for Harvest
     HARVEST_COLUMNS = ["Date", "Client", "Project", "Task", "Notes", "Hours", "First name", "Last name"]
     # default output CSV columns for Justworks
@@ -273,7 +276,7 @@ class TogglTime(TogglService):
         start_date: datetime,
         end_date: datetime,
         output_path: str | TextIO = sys.stdout,
-        output_cols: list[str] | None = TOGGL_COLUMNS,
+        output_cols: list[str] | None = TOGGL_DOWNLOAD_COLUMNS,
         **kwargs,
     ):
         """Download a CSV report from Toggl of detailed time entries for the given date range.
