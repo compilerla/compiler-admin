@@ -250,6 +250,14 @@ class TestTogglWorkspace:
         self.toggl.make_api_url.assert_called_once_with("preferences")
         self.post_spy.assert_called_once_with(url, **prefs)
 
+    def test_get_tags(self):
+        url = self.toggl.make_api_url("tags")
+        kwargs = dict(kwarg1=1, kwarg2="two")
+
+        self.toggl.get_tags(**kwargs)
+
+        self.get_spy.assert_called_once_with(url, **kwargs)
+
 
 class TestTogglBaseRateLimit:
     """Tests that TogglBase uses the rate-limited session.
@@ -400,6 +408,11 @@ class TestTogglWorkspaceRateLimit:
     def test_update_preferences(self):
         ws = TogglWorkspace("token", 1234)
         ws.update_preferences(report_locked_at="2025-01-01")
+        assert self.mock_session.request.called
+
+    def test_get_tags(self):
+        ws = TogglWorkspace("token", 1234)
+        ws.get_tags()
         assert self.mock_session.request.called
 
 

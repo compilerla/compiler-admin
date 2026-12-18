@@ -367,6 +367,21 @@ class TogglWorkspace(TogglBase):
 
         return self._get(url, **kwargs)
 
+    def get_tags(self, **kwargs) -> requests.Response:
+        """Request a list of tags from the Toggl workspace.
+
+        See https://engineering.toggl.com/docs/track/api/tags/#get-tags.
+
+        Args:
+            **kwargs: Additional query parameters passed to the API.
+
+        Returns:
+            response (requests.Response): The HTTP response.
+        """
+        url = self.make_api_url("tags")
+
+        return self._get(url, **kwargs)
+
     def get_users(self, active: bool | None = None, **kwargs) -> requests.Response:
         """Request a list of users from the Toggl workspace.
 

@@ -11,6 +11,7 @@ from compiler_admin.commands.ls import ls
         "orgs",
         "project-users",
         "projects",
+        "tags",
         "users",
     ],
 )

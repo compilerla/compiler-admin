@@ -58,6 +58,7 @@ Because Toggl is the primary source for workspace project metadata today, `compi
 compiler-admin ls clients
 compiler-admin ls projects
 compiler-admin ls project-users
+compiler-admin ls tags
 ```
 
 Each command supports the `--format` flag and filtering options such as `--id`, `--client-id`, and `--name`.
@@ -69,6 +70,7 @@ Use `--format csv` or `--format json` to get all available fields from the Toggl
 ```console
 compiler-admin ls projects --format csv
 compiler-admin ls clients --format csv
+compiler-admin ls tags --format csv
 ```
 
 The basic format (`--format basic`, the default) returns a concise subset of common fields. CSV and JSON formats include everything the Track API provides, excluding only internal/auxiliary fields.

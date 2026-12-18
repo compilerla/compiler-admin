@@ -96,6 +96,9 @@ class TogglTime(TogglService):
     # input columns needed for conversion
     TOGGL_COLUMNS = ["Email", "Project", "Task", "Client", "Start date", "Start time", "Duration", "Description"]
 
+    # download output columns (includes Tags from Toggl detailed report)
+    TOGGL_DOWNLOAD_COLUMNS = TOGGL_COLUMNS + ["Tags"]
+
     # default output CSV columns for Harvest
     HARVEST_COLUMNS = ["Date", "Client", "Project", "Task", "Notes", "Hours", "First name", "Last name"]
     # default output CSV columns for Justworks
@@ -273,7 +276,7 @@ class TogglTime(TogglService):
         start_date: datetime,
         end_date: datetime,
         output_path: str | TextIO = sys.stdout,
-        output_cols: list[str] | None = TOGGL_COLUMNS,
+        output_cols: list[str] | None = TOGGL_DOWNLOAD_COLUMNS,
         **kwargs,
     ):
         """Download a CSV report from Toggl of detailed time entries for the given date range.
@@ -383,6 +386,7 @@ class TogglUtils(TogglService):
     CLIENT_INT_FIELDS = {"id", "creator_id"}
     PROJECT_INT_FIELDS = {"id", "cid", "client_id", "workspace_id"}
     PROJECT_USER_INT_FIELDS = {"id", "user_id", "project_id", "workspace_id"}
+    TAG_INT_FIELDS = {"id", "creator_id", "workspace_id"}
 
     def _normalize_int_fields(self, data: list[dict], int_fields: set[str]) -> list[dict]:
         """Convert known integer fields from float to int to avoid .0 in output."""
@@ -548,6 +552,19 @@ class TogglUtils(TogglService):
         results.extend(self._normalize_int_fields(data, self.PROJECT_USER_INT_FIELDS))
 
         return results
+
+    def get_tags(self) -> list[dict]:
+        """Get all tags from the Toggl workspace with full Track API data.
+
+        Uses the Track API to retrieve all available tag fields, including
+        creator_id, integration metadata, and permissions.
+
+        Returns:
+            list[dict]: List of tag records with full Track API fields.
+        """
+        fetch = lambda **kw: self.api_workspace.get_tags(**kw)  # noqa: E731
+        extract = lambda x: self._normalize_int_fields(x, self.TAG_INT_FIELDS)  # noqa: E731
+        return self._paginate_page(fetch, {}, extract)
 
 
 class TogglUsers(TogglService):
