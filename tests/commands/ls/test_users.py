@@ -4,6 +4,7 @@ import pytest
 
 from compiler_admin import FORMATS, Format, Result
 from compiler_admin.commands.ls.users import USER_SYSTEMS, __name__ as MODULE, google, toggl, users
+from compiler_admin.services.toggl import TogglUsers
 
 MOCK_USERS = [
     {
@@ -11,8 +12,22 @@ MOCK_USERS = [
         "name": "name1",
         "id": "id1",
         "user_id": "user1",
-        "role_id": "role1",
-        "organization_id": 5678,
+        "uid": "uid1",
+        "workspace_id": 1234,
+        "wid": 1234,
+        "group_ids": "g1,g2",
+        "role": "admin",
+        "labor_cost": 100.0,
+        "labor_cost_last_updated": "2024-01-01",
+        "rate": 150.0,
+        "rate_last_updated": "2024-01-01",
+        "timezone": "America/New_York",
+        "active": True,
+        "admin": True,
+        "organization_admin": False,
+        "workspace_admin": True,
+        "avatar_file_name": "avatar1.png",
+        "at": "2024-01-01T00:00:00Z",
         "inactive": False,
         "joined": True,
         "can_edit_email": False,
@@ -25,14 +40,28 @@ MOCK_USERS = [
         "name": "name2",
         "id": "id2",
         "user_id": "user2",
-        "role_id": "role2",
-        "organization_id": 5678,
+        "uid": "uid2",
+        "workspace_id": 1234,
+        "wid": 1234,
+        "group_ids": "g1",
+        "role": "member",
+        "labor_cost": 80.0,
+        "labor_cost_last_updated": "2024-01-01",
+        "rate": 120.0,
+        "rate_last_updated": "2024-01-01",
+        "timezone": "America/Los_Angeles",
+        "active": True,
+        "admin": False,
+        "organization_admin": False,
+        "workspace_admin": False,
+        "avatar_file_name": "avatar2.png",
+        "at": "2024-01-01T00:00:00Z",
         "inactive": False,
         "joined": True,
         "can_edit_email": False,
         "2fa_enabled": True,
         "avatar_url": "https://example.com/users/2",
-        "extra": "extra1",
+        "extra": "extra2",
     },
 ]
 
@@ -44,9 +73,12 @@ def mock_GoogleUsers(mocker):
 
 @pytest.fixture
 def mock_toggl_api(mocker):
-    mock = mocker.patch(f"{MODULE}.TogglUsers").return_value
-    mock.get_organization_users.return_value = MOCK_USERS
-    return mock
+    # Create a real TogglUsers instance and mock only the methods we need
+    api = mocker.MagicMock(spec=TogglUsers)
+    api.get_organization_users.return_value = MOCK_USERS
+    api.get_workspace_users.return_value = MOCK_USERS
+    mocker.patch(f"{MODULE}.TogglUsers", return_value=api)
+    return api
 
 
 @pytest.fixture
@@ -174,7 +206,7 @@ def test_toggl(mock_toggl_api, capfd):
     toggl()
     captured = capfd.readouterr()
 
-    mock_toggl_api.get_organization_users.assert_called_once_with(inactive=False, groups=[])
+    mock_toggl_api.get_workspace_users.assert_called_once_with(active=True, groups=[])
     assert "Getting all Toggl users" in captured.err
     assert "Got 2 Users" in captured.err
 
@@ -184,7 +216,7 @@ def test_toggl__account_type(mock_toggl_api):
 
     toggl(account_type="service_accounts")
 
-    mock_toggl_api.get_organization_users.assert_called_once_with(inactive=False, groups=[1234])
+    mock_toggl_api.get_workspace_users.assert_called_once_with(active=True, groups=[1234])
 
 
 def test_toggl__account_type__unknown(mock_toggl_api):
@@ -195,7 +227,7 @@ def test_toggl__account_type__unknown(mock_toggl_api):
 def test_toggl__inactive(mock_toggl_api):
     toggl(inactive=True)
 
-    mock_toggl_api.get_organization_users.assert_called_once_with(inactive=True, groups=[])
+    mock_toggl_api.get_workspace_users.assert_called_once_with(active=False, groups=[])
 
 
 @pytest.mark.usefixtures("mock_toggl_api")
@@ -205,12 +237,12 @@ def test_toggl__inactive(mock_toggl_api):
         (
             Format.BASIC,
             ["email\n", "email1", "email2"],
-            ["name,id,user_id,role_id,organization_id,inactive,joined,can_edit_email,2fa_enabled,avatar_url\n"],
+            ["name,id,user_id,inactive,joined,can_edit_email,2fa_enabled,avatar_url\n"],
         ),
         (
             Format.CSV,
             [
-                "email,name,id,user_id,role_id,organization_id,inactive,joined,can_edit_email,2fa_enabled,avatar_url\n",
+                "email,name,at,id,user_id,uid,workspace_id,wid,group_ids,role,labor_cost,labor_cost_last_updated,rate,rate_last_updated,timezone,active,inactive,2fa_enabled,admin,organization_admin,workspace_admin,avatar_file_name\n",  # noqa: E501
                 "email1",
                 "email2",
                 "name1",
@@ -219,11 +251,9 @@ def test_toggl__inactive(mock_toggl_api):
                 "id2",
                 "user1",
                 "user2",
-                "role1",
-                "role2",
-                "5678",
-                "https://example.com/users/1",
-                "https://example.com/users/2",
+                "1234",
+                "avatar1.png",
+                "avatar2.png",
             ],
             ["extra1", "extra2"],
         ),

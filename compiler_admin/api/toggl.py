@@ -279,6 +279,11 @@ class TogglReports(TogglBase):
 
 class TogglWorkspace(TogglBase):
     WORKSPACES_ID = "workspaces/{}"
+    ORG_WORKSPACES_ID = "organizations/{}/workspaces/{}"
+
+    def __init__(self, api_token: str, workspace_id: int, organization_id: int | None = None, **kwargs):
+        super().__init__(api_token, workspace_id, **kwargs)
+        self.organization_id = organization_id
 
     @property
     def api_url_resource(self):
@@ -362,24 +367,28 @@ class TogglWorkspace(TogglBase):
 
         return self._get(url, **kwargs)
 
-    def get_users(self, exclude_deleted: bool = False, **kwargs) -> requests.Response:
+    def get_users(self, active: bool | None = None, **kwargs) -> requests.Response:
         """Request a list of users from the Toggl workspace.
 
         Returns full user information including email, name, avatar, rate, labor cost,
         role, timezone, and group membership.
 
-        See https://engineering.toggl.com/docs/track/api/workspaces/#get-get-workspace-users.
+        See https://engineering.toggl.com/docs/track/api/workspaces/#get-list-of-users-who-belong-to-the-given-workspace.
 
         Args:
-            exclude_deleted: Whether to exclude deleted records (default False).
+            active: Filter by active status. True for active only, False for inactive,
+                    None for all.
             **kwargs: Additional query parameters passed to the API.
 
         Returns:
             response (requests.Response): The HTTP response.
         """
-        if exclude_deleted:
-            kwargs["exclude_deleted"] = "true"
-        url = self.make_api_url("users")
+        if active is not None:
+            kwargs["active"] = active
+        # This endpoint requires both organization_id and workspace_id in the path.
+        # Use the org-scoped resource to build the correct URL.
+        resource = self.ORG_WORKSPACES_ID.format(self.organization_id, self.workspace_id)
+        url = "/".join((TogglBase.API_BASE_URL, self.api_url_version, resource, "workspace_users"))
 
         return self._get(url, **kwargs)
 

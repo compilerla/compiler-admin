@@ -28,7 +28,68 @@ class TogglService:
         organization = os.environ.get("TOGGL_ORGANIZATION_ID")
         self.api_organization = TogglOrganization(token, workspace, organization)
         self.api_reports = TogglReports(token, workspace)
-        self.api_workspace = TogglWorkspace(token, workspace)
+        self.api_workspace = TogglWorkspace(token, workspace, organization)
+
+    def _paginate_cursor(self, fetch_fn, params, extract_fn=None, extract_data=None, page_size: int = 200) -> list[dict]:
+        """Cursor-based pagination: last-item ID is used as the cursor for the next page."""
+        results: list[dict] = []
+        seen_ids: set[int] = set()
+        start_cursor = None
+        extract_fn = extract_fn or (lambda x: x)
+        extract_data = extract_data or (lambda x: x)
+
+        while True:
+            response = fetch_fn(start=start_cursor, **params)
+            data = extract_data(response.json())
+            if not data:
+                break
+
+            new_items = [item for item in data if item.get("id") not in seen_ids]
+            if not new_items:
+                break
+
+            results.extend(extract_fn(new_items))
+            seen_ids.update(item.get("id") for item in new_items if item.get("id") is not None)
+
+            last_id = data[-1].get("id")
+            if last_id is None:
+                break
+            if start_cursor is not None and last_id <= start_cursor:
+                break
+            if len(data) < page_size:
+                break
+
+            start_cursor = last_id
+
+        return results
+
+    def _paginate_page(self, fetch_fn, params, extract_fn=None, extract_data=None, per_page: int = 200) -> list[dict]:
+        """Page-based pagination using page/per_page query parameters."""
+        results: list[dict] = []
+        seen_ids: set[int] = set()
+        page = 1
+        extract_fn = extract_fn or (lambda x: x)
+        extract_data = extract_data or (lambda x: x)
+
+        while True:
+            response = fetch_fn(page=page, per_page=per_page, **params)
+            data = extract_data(response.json())
+            if not data:
+                break
+
+            new_items = [item for item in data if item.get("id") not in seen_ids]
+            if not new_items:
+                break
+
+            results.extend(extract_fn(new_items))
+            seen_ids.update(item.get("id") for item in new_items if item.get("id") is not None)
+
+            if len(data) < per_page:
+                break
+
+            page += 1
+
+        return results
 
 
 class TogglTime(TogglService):
@@ -334,35 +395,16 @@ class TogglUtils(TogglService):
             normalized.append(normalized_item)
         return normalized
 
-    def get_clients(self, ids: list[int] | None = None, name: str | None = None) -> dict:
+    def get_clients(self, ids: list[int] | None = None, name: str | None = None) -> list[dict]:
         """Get a filtered list of Toggl clients, paging until all results are returned."""
-        results: list[dict] = []
-        start_cursor = None
-        seen_ids: set[int] = set()
+        params: dict[str, object] = {}
+        if ids is not None:
+            params["ids"] = ids
+        if name is not None:
+            params["name"] = name
 
-        while True:
-            response = self.api_reports.list_clients(ids=ids, name=name, start=start_cursor)
-            data = response.json()
-            # API returns a list of items for this endpoint; treat the json as the page items.
-            if not data:
-                break
-
-            new_items = [item for item in data if item.get("id") not in seen_ids]
-            if not new_items:
-                break
-
-            results.extend(new_items)
-            seen_ids.update(item.get("id") for item in new_items if item.get("id") is not None)
-
-            last_id = data[-1].get("id")
-            if last_id is None:
-                break
-            if start_cursor is not None and last_id <= start_cursor:
-                break
-
-            start_cursor = last_id
-
-        return results
+        fetch = lambda **kw: self.api_reports.list_clients(**kw)  # noqa: E731
+        return self._paginate_cursor(fetch, params)
 
     def get_clients_detailed(self, ids: list[int] | None = None, name: str | None = None) -> list[dict]:
         """Get all clients from the Toggl workspace with full Track API data.
@@ -377,37 +419,15 @@ class TogglUtils(TogglService):
         Returns:
             list[dict]: List of client records with full Track API fields.
         """
-        results: list[dict] = []
-        page = 1
-        per_page = 200  # max page size
-        seen_ids: set[int] = set()
+        params: dict[str, object] = {}
+        if ids is not None:
+            params["id"] = ids
+        if name is not None:
+            params["name"] = name
 
-        while True:
-            params: dict[str, object] = {"per_page": per_page, "page": page}
-            if ids is not None:
-                params["id"] = ids
-            if name is not None:
-                params["name"] = name
-
-            response = self.api_workspace.get_clients(**params)
-            data = response.json()
-
-            if not data:
-                break
-
-            new_items = [item for item in data if item.get("id") not in seen_ids]
-            if not new_items:
-                break
-
-            results.extend(self._normalize_int_fields(new_items, self.CLIENT_INT_FIELDS))
-            seen_ids.update(item.get("id") for item in new_items if item.get("id") is not None)
-
-            if len(data) < per_page:
-                break
-
-            page += 1
-
-        return results
+        fetch = lambda **kw: self.api_workspace.get_clients(**kw)  # noqa: E731
+        extract = lambda x: self._normalize_int_fields(x, self.CLIENT_INT_FIELDS)  # noqa: E731
+        return self._paginate_page(fetch, params, extract)
 
     def get_projects(
         self,
@@ -417,47 +437,24 @@ class TogglUtils(TogglService):
         is_billable: bool | None = None,
         is_private: bool | None = None,
         name: str | None = None,
-    ) -> dict:
+    ) -> list[dict]:
         """Get a filtered list of Toggl projects, paging until all results are returned."""
-        results: list[dict] = []
-        start_cursor = None
-        page_size = 200  # default to 200, but code below grabs all the projects
-        seen_ids: set[int] = set()
+        params: dict[str, object] = {}
+        if client_ids is not None:
+            params["client_ids"] = client_ids
+        if ids is not None:
+            params["ids"] = ids
+        if is_active is not None:
+            params["is_active"] = is_active
+        if is_billable is not None:
+            params["is_billable"] = is_billable
+        if is_private is not None:
+            params["is_private"] = is_private
+        if name is not None:
+            params["name"] = name
 
-        while True:
-            response = self.api_reports.list_projects(
-                client_ids=client_ids,
-                ids=ids,
-                is_active=is_active,
-                is_billable=is_billable,
-                is_private=is_private,
-                name=name,
-                page_size=page_size,
-                start=start_cursor,
-            )
-            data = response.json()
-            # API returns a list of items for this endpoint; treat the json as the page items.
-            if not data:
-                break
-
-            new_items = [item for item in data if item.get("id") not in seen_ids]
-            if not new_items:
-                break
-
-            results.extend(new_items)
-            seen_ids.update(item.get("id") for item in new_items if item.get("id") is not None)
-
-            last_id = data[-1].get("id")
-            if last_id is None:
-                break
-            if start_cursor is not None and last_id <= start_cursor:
-                break
-            if len(data) < page_size:
-                break
-
-            start_cursor = last_id
-
-        return results
+        fetch = lambda **kw: self.api_reports.list_projects(**kw)  # noqa: E731
+        return self._paginate_cursor(fetch, params)
 
     def get_projects_detailed(
         self,
@@ -484,45 +481,23 @@ class TogglUtils(TogglService):
         Returns:
             list[dict]: List of project records with full Track API fields.
         """
-        results: list[dict] = []
-        page = 1
-        per_page = 200  # max page size
-        seen_ids: set[int] = set()
+        params: dict[str, object] = {}
+        if client_ids is not None:
+            params["client_id"] = client_ids
+        if ids is not None:
+            params["id"] = ids
+        if is_active is not None:
+            params["active"] = str(is_active).lower()
+        if is_billable is not None:
+            params["billable"] = str(is_billable).lower()
+        if is_private is not None:
+            params["is_private"] = str(is_private).lower()
+        if name is not None:
+            params["name"] = name
 
-        while True:
-            params: dict[str, object] = {"per_page": per_page, "page": page}
-            if client_ids is not None:
-                params["client_id"] = client_ids
-            if ids is not None:
-                params["id"] = ids
-            if is_active is not None:
-                params["active"] = str(is_active).lower()
-            if is_billable is not None:
-                params["billable"] = str(is_billable).lower()
-            if is_private is not None:
-                params["is_private"] = str(is_private).lower()
-            if name is not None:
-                params["name"] = name
-
-            response = self.api_workspace.get_projects(**params)
-            data = response.json()
-
-            if not data:
-                break
-
-            new_items = [item for item in data if item.get("id") not in seen_ids]
-            if not new_items:
-                break
-
-            results.extend(self._normalize_int_fields(new_items, self.PROJECT_INT_FIELDS))
-            seen_ids.update(item.get("id") for item in new_items if item.get("id") is not None)
-
-            if len(data) < per_page:
-                break
-
-            page += 1
-
-        return results
+        fetch = lambda **kw: self.api_workspace.get_projects(**kw)  # noqa: E731
+        extract = lambda x: self._normalize_int_fields(x, self.PROJECT_INT_FIELDS)  # noqa: E731
+        return self._paginate_page(fetch, params, extract)
 
     def get_project_users(self, client_ids: list[int] | None = None, project_ids: list[int] | None = None) -> list[dict]:
         """Get all project users from the Toggl workspace using the Track API.
@@ -638,7 +613,6 @@ class TogglUsers(TogglService):
     def get_workspace_users(
         self,
         active: bool | None = None,
-        exclude_deleted: bool = True,
         groups: list[int] | None = None,
         **kwargs,
     ) -> list[dict]:
@@ -650,7 +624,6 @@ class TogglUsers(TogglService):
         Args:
             active: Filter by active status. True for active only, False for inactive,
                     None for all.
-            exclude_deleted: Whether to exclude deleted records (default False).
             groups: Optional list of Toggl group IDs, returning only users in those groups.
             **kwargs: Additional query parameters passed to the API.
 
@@ -659,12 +632,11 @@ class TogglUsers(TogglService):
         """
         extra: dict[str, object] = {}
         if active is not None:
-            extra["active_status"] = "active" if active else "inactive"
-        if exclude_deleted:
-            extra["exclude_deleted"] = "true"
+            extra["active"] = active
         if groups is not None:
             extra["groups"] = ",".join(str(g) for g in groups)
 
-        combined = {**extra, **kwargs}
-        response = self.api_workspace.get_users(**combined)
-        return response.json()
+        combined = {k: v for k, v in {**extra, **kwargs}.items() if k not in ("page", "per_page")}
+        fetch = lambda **kw: self.api_workspace.get_users(**combined, **kw)  # noqa: E731
+        extract = lambda d: d.get("items", d) if isinstance(d, dict) else d  # noqa: E731
+        return self._paginate_page(fetch, {}, extract_data=extract, per_page=100)
