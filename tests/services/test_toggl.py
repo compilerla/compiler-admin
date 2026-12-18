@@ -553,3 +553,31 @@ class TestTogglUtils:
         output = self.utils.get_clients_detailed()
 
         assert output == data
+
+    def test_get_tags(self, mocker):
+        """Test that get_tags calls the Track API and returns tag data."""
+        data = [
+            {"id": 1, "name": "tag-a", "creator_id": 100, "workspace_id": 1},
+            {"id": 2, "name": "tag-b", "creator_id": 100, "workspace_id": 1},
+        ]
+        response = mocker.Mock(json=mocker.Mock(return_value=data))
+        self.utils.api_workspace.get_tags.return_value = response
+
+        output = self.utils.get_tags()
+
+        assert len(output) == 2
+        assert self.utils.api_workspace.get_tags.call_count == 1
+        assert self.utils.api_workspace.get_tags.call_args == mocker.call(per_page=200, page=1)
+
+    def test_get_tags_paging(self, mocker):
+        """Test that get_tags handles pagination."""
+        first_page = [{"id": i, "name": f"tag-{i}", "creator_id": 100, "workspace_id": 1} for i in range(1, 201)]
+        second_page = [{"id": 201, "name": "tag-201", "creator_id": 100, "workspace_id": 1}]
+        response1 = mocker.Mock(json=mocker.Mock(return_value=first_page))
+        response2 = mocker.Mock(json=mocker.Mock(return_value=second_page))
+        self.utils.api_workspace.get_tags.side_effect = [response1, response2]
+
+        output = self.utils.get_tags()
+
+        assert len(output) == 201
+        assert self.utils.api_workspace.get_tags.call_count == 2
