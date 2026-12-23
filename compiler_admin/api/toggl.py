@@ -3,7 +3,7 @@ from datetime import datetime
 
 import requests
 
-from compiler_admin import __version__
+from compiler_admin import Format, __version__
 from compiler_admin.api.common import RateLimitSession, api_retry
 
 
@@ -129,13 +129,15 @@ class TogglReports(TogglBase):
     def api_url_version(self):
         return self.REPORTS_API_VERSION
 
-    def detailed_time_entries(self, start_date: datetime, end_date: datetime, **kwargs) -> requests.Response:
-        """Request a CSV report from Toggl of detailed time entries for the given date range.
+    def detailed_time_entries(
+        self, start_date: datetime, end_date: datetime, format: int = Format.CSV, **kwargs
+    ) -> requests.Response:
+        """Request a report from Toggl of detailed time entries for the given date range.
 
         Args:
             start_date (datetime): The beginning of the reporting period.
-
             end_date (datetime): The end of the reporting period.
+            format (int): The time entry request format. Use the `compiler_admin.Format` helper class.
 
         Extra `kwargs` are passed through as a POST json body.
 
@@ -169,6 +171,10 @@ class TogglReports(TogglBase):
         params.update(kwargs)
 
         url = self.make_api_url("search/time_entries.csv")
+        if format == Format.JSON:
+            url = self.make_api_url("search/time_entries")
+            params.update(dict(enrich_response=True, grouped=False))
+
         response = self._post(url, **params)
         self.timeout = current_timeout
 

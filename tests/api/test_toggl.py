@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 import requests
 
-from compiler_admin import __version__
+from compiler_admin import Format, __version__
 from compiler_admin.api.common import RateLimitSession, __name__ as MODULE_COMMON
 from compiler_admin.api.toggl import TogglBase, TogglOrganization, TogglReports, TogglWorkspace, __name__ as MODULE_TOGGL
 
@@ -147,6 +147,23 @@ class TestTogglReports:
 
         mock_requests.request.assert_called_once()
         assert mock_requests.request.call_args.kwargs["timeout"] == 30
+
+    def test_toggl_detailed_time_entries_format_json(self, mocker):
+        dt = datetime(2024, 9, 25)
+        url = "https://api.track.toggl.com/reports/api/v3/workspace/1234/search/time_entries"
+        self.toggl._post = mocker.Mock()
+
+        self.toggl.detailed_time_entries(dt, dt, format=Format.JSON)
+
+        self.toggl._post.assert_called_once_with(
+            url,
+            start_date="2024-09-25",
+            end_date="2024-09-25",
+            rounding=1,
+            rounding_minutes=15,
+            grouped=False,
+            enrich_response=True,
+        )
 
     def test_list_clients(self, mocker):
         url = "https://api.track.toggl.com/reports/api/v3/workspace/1234/filters/clients"
