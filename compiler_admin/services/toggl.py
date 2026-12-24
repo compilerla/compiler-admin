@@ -9,6 +9,7 @@ from typing import TextIO
 import pandas as pd
 
 import compiler_admin.services.files as files
+from compiler_admin import Format
 from compiler_admin.api.toggl import TogglOrganization, TogglReports, TogglWorkspace
 from compiler_admin.services.google import GoogleAccount
 from compiler_admin.services.time import TimeSummary
@@ -159,6 +160,42 @@ class TogglTime(TogglService):
     def user_info(self):
         """Cache of previously seen user information, keyed on email."""
         return files.JsonFileCache("TOGGL_USER_INFO")
+
+    def _download_csv(self, start_date, end_date, **kwargs) -> pd.DataFrame:
+        """Download a CSV report of Toggl time entries for the given date range."""
+        response = self.api_reports.detailed_time_entries(start_date, end_date, Format.CSV, **kwargs)
+        # the raw response has these initial 3 bytes:
+        #
+        #   b"\xef\xbb\xbfUser,Email,Client..."
+        #
+        # \xef\xbb\xb is the Byte Order Mark (BOM) sometimes used in unicode text files
+        # these 3 bytes indicate a utf-8 encoded text file
+        #
+        # See more
+        #  - https://en.wikipedia.org/wiki/Byte_order_mark
+        #  - https://stackoverflow.com/a/50131187
+        csv = response.content.decode("utf-8-sig")
+
+        return pd.read_csv(io.StringIO(csv))
+
+    def _download_json(self, start_date, end_date, **kwargs) -> pd.DataFrame:
+        """Download a JSON report of Toggl time entries for the given date range."""
+        # paginate through all records for these params
+        fetch = lambda **kw: self.api_reports.detailed_time_entries(start_date, end_date, Format.JSON, **kw)  # noqa: E731
+        all_entries = self._paginate_header_cursor(fetch, kwargs)
+        # flatten nested time_entries with their metadata
+        records = []
+        for group in all_entries:
+            meta = {**group}
+            # we don't need row_number anymore since pagination is done
+            meta.pop("row_number", None)
+            # merge any nested time_entries with top-level metadata
+            # there should be only a single entry, but iterate just in case
+            time_entries = meta.pop("time_entries", [])
+            for entry in time_entries:
+                records.append({**meta, **entry})
+
+        return pd.DataFrame(records)
 
     def _get_name(self, email: str, name_key) -> str:
         """Get cached name or query from Google."""
@@ -318,39 +355,31 @@ class TogglTime(TogglService):
         start_date: datetime,
         end_date: datetime,
         output_path: str | TextIO = sys.stdout,
-        output_cols: list[str] | None = TOGGL_CSV_DOWNLOAD_COLUMNS,
+        output_cols: list[str] | None = None,
+        request_format: int = Format.CSV,
         **kwargs,
     ):
-        """Download a CSV report from Toggl of detailed time entries for the given date range.
+        """Download a report from Toggl of detailed time entries for the given date range.
 
         Args:
             start_date (datetime): The beginning of the reporting period.
-
             end_date (str): The end of the reporting period.
-
-            output_path: The path to a CSV file where Toggl time entries will be written; or a writeable buffer for the same.
-
-            output_cols (list[str]): A list of column names for the output.
+            output_path: The path to a file where Toggl time entries will be written; or a writeable buffer for the same.
+            output_cols (list[str]): A list of column names for the output (ignored for JSON format).
+            request_format (int): The time entry request format. Use the `compiler_admin.Format` helper class.
 
         Extra kwargs are passed along in the POST request body.
 
         Returns:
-            None. Either prints the resulting CSV data or writes to output_path.
+            None. Either prints the resulting data or writes to output_path (as CSV).
         """
-        response = self.api_reports.detailed_time_entries(start_date, end_date, **kwargs)
-        # the raw response has these initial 3 bytes:
-        #
-        #   b"\xef\xbb\xbfUser,Email,Client..."
-        #
-        # \xef\xbb\xb is the Byte Order Mark (BOM) sometimes used in unicode text files
-        # these 3 bytes indicate a utf-8 encoded text file
-        #
-        # See more
-        #  - https://en.wikipedia.org/wiki/Byte_order_mark
-        #  - https://stackoverflow.com/a/50131187
-        csv = response.content.decode("utf-8-sig")
+        if request_format == Format.JSON:
+            # we output all cols for JSON, so override to None
+            output_cols = None
+            df = self._download_json(start_date, end_date, **kwargs)
+        else:
+            df = self._download_csv(start_date, end_date, **kwargs)
 
-        df = pd.read_csv(io.StringIO(csv))
         files.write_csv(output_path, df, columns=output_cols)
 
     def lock(self, lock_date: datetime):

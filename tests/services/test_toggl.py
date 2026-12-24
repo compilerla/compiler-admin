@@ -1,14 +1,14 @@
 import math
 import sys
 from datetime import date, datetime, timedelta
-from io import BytesIO, StringIO
+from io import StringIO
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import pandas as pd
 import pytest
 
 import compiler_admin.services.toggl
+from compiler_admin import Format
 from compiler_admin.services.toggl import TogglTime, TogglUsers, TogglUtils, __name__ as MODULE, files
 
 
@@ -237,27 +237,124 @@ class TestTogglTime:
         assert set(output_df.columns.to_list()) <= set(sample_output_df.columns.to_list())
         assert output_df.shape == sample_output_df.shape
 
-    @pytest.mark.usefixtures("mock_toggl_api_env", "mock_toggl_detailed_time_entries")
-    def test_download(self, toggl_file):
-        dt = datetime.now()
-        mock_csv_bytes = Path(toggl_file).read_bytes()
+    def test_download_csv(self, mocker):
+        dt = datetime(2024, 1, 1)
+        mock_csv_bytes = b"\xef\xbb\xbfUser,Email,Client,Start date,Start time,Duration,Description\nuser@test.com,Project A,Client B,2024-01-01,09:00:00,01:00:00,Work"  # noqa: E501
+        response = mocker.Mock(content=mock_csv_bytes)
+        self.time.api_reports.detailed_time_entries.return_value = response
 
-        with NamedTemporaryFile("w") as temp:
-            self.time.download(dt, dt, temp.name)
-            temp.flush()
-            response_csv_bytes = Path(temp.name).read_bytes()
+        df = self.time._download_csv(dt, dt)
 
-            # load each CSV into a DataFrame
-            mock_df = pd.read_csv(BytesIO(mock_csv_bytes))
-            response_df = pd.read_csv(BytesIO(response_csv_bytes))
+        self.time.api_reports.detailed_time_entries.assert_called_once_with(dt, dt, Format.CSV)
+        assert len(df) == 1
+        assert df.iloc[0]["User"] == "user@test.com"
 
-            # check that the response DataFrame has all columns from the mock DataFrame
-            assert set(response_df.columns.to_list()).issubset(mock_df.columns.to_list())
+    def test_download_json_single_page(self, mocker):
+        dt = datetime(2024, 1, 1)
+        groups = [
+            {
+                "user_id": 1,
+                "project_id": 100,
+                "project_name": "Test Project",
+                "row_number": 1,
+                "time_entries": [
+                    {"id": 1, "seconds": 3600, "start": "2024-01-01T08:00:00-08:00", "stop": "2024-01-01T09:00:00-08:00"}
+                ],
+            }
+        ]
+        response = mocker.Mock(json=mocker.Mock(return_value=groups))
+        self.time.api_reports.detailed_time_entries.return_value = response
 
-            # check that all column values from response DataFrame are the same
-            # as corresponding column values from the mock DataFrame
-            for col in response_df.columns:
-                assert response_df[col].equals(mock_df[col])
+        df = self.time._download_json(dt, dt)
+
+        self.time.api_reports.detailed_time_entries.assert_called_once_with(dt, dt, Format.JSON, per_page=200)
+        assert len(df) == 1
+        assert df.iloc[0]["project_name"] == "Test Project"
+        assert "row_number" not in df.columns
+        assert "time_entries" not in df.columns
+
+    def test_download_json_paging(self, mocker):
+        dt = datetime(2024, 1, 1)
+        first_page = [
+            {
+                "user_id": i,
+                "project_id": 100 + i,
+                "project_name": f"Project {i}",
+                "row_number": i,
+                "time_entries": [
+                    {"id": i, "seconds": 3600, "start": "2024-01-01T08:00:00-08:00", "stop": "2024-01-01T09:00:00-08:00"}
+                ],
+            }
+            for i in range(1, 201)
+        ]
+        second_page = [
+            {
+                "user_id": 201,
+                "project_id": 201,
+                "project_name": "Project 201",
+                "row_number": 201,
+                "time_entries": [
+                    {"id": 201, "seconds": 3600, "start": "2024-01-01T08:00:00-08:00", "stop": "2024-01-01T09:00:00-08:00"}
+                ],
+            }
+        ]
+        resp1 = mocker.Mock(json=mocker.Mock(return_value=first_page))
+        resp1.headers = {"X-Next-Row-Number": "201"}
+        resp2 = mocker.Mock(json=mocker.Mock(return_value=second_page))
+        self.time.api_reports.detailed_time_entries.side_effect = [resp1, resp2]
+
+        df = self.time._download_json(dt, dt)
+
+        self.time.api_reports.detailed_time_entries.assert_any_call(dt, dt, Format.JSON, per_page=200)
+        self.time.api_reports.detailed_time_entries.assert_any_call(dt, dt, Format.JSON, per_page=200, first_row_number=201)
+        assert len(df) == 201
+        assert df.iloc[0]["project_name"] == "Project 1"
+        assert df.iloc[-1]["project_name"] == "Project 201"
+
+    def test_download_json_last_page_exact_size(self, mocker):
+        dt = datetime(2024, 1, 1)
+        groups = [
+            {
+                "user_id": i,
+                "project_id": 100 + i,
+                "project_name": f"Project {i}",
+                "row_number": i,
+                "time_entries": [
+                    {"id": i, "seconds": 3600, "start": "2024-01-01T08:00:00-08:00", "stop": "2024-01-01T09:00:00-08:00"}
+                ],
+            }
+            for i in range(1, 201)
+        ]
+        response = mocker.Mock(json=mocker.Mock(return_value=groups))
+        response.headers = {}
+        self.time.api_reports.detailed_time_entries.return_value = response
+
+        df = self.time._download_json(dt, dt)
+
+        self.time.api_reports.detailed_time_entries.assert_called_once_with(dt, dt, Format.JSON, per_page=200)
+        assert len(df) == 200
+
+    def test_download_csv_writes_csv(self, mocker):
+        dt = datetime(2024, 1, 1)
+        mock_df = pd.DataFrame({"col": [1, 2, 3]})
+        self.time._download_csv = mocker.Mock(return_value=mock_df)
+        write_csv = mocker.patch.object(compiler_admin.services.toggl.files, "write_csv")
+
+        self.time.download(dt, dt, "/tmp/out.csv", request_format=Format.CSV)  # nosec B108
+
+        self.time._download_csv.assert_called_once_with(dt, dt)
+        write_csv.assert_called_once_with("/tmp/out.csv", mock_df, columns=None)  # nosec B108
+
+    def test_download_json_writes_json(self, mocker):
+        dt = datetime(2024, 1, 1)
+        mock_df = pd.DataFrame({"col": [1, 2, 3]})
+        self.time._download_json = mocker.Mock(return_value=mock_df)
+        write_csv = mocker.patch.object(compiler_admin.services.toggl.files, "write_csv")
+
+        self.time.download(dt, dt, "/tmp/out.csv", request_format=Format.JSON)  # nosec B108
+
+        self.time._download_json.assert_called_once_with(dt, dt)
+        write_csv.assert_called_once_with("/tmp/out.csv", mock_df, columns=None)  # nosec B108
 
     @pytest.mark.usefixtures("mock_toggl_api_env")
     def test_lock(self):
