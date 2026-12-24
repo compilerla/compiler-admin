@@ -134,7 +134,7 @@ class TestTogglTime:
         spy_files.read_csv.assert_called_once()
         call_args = spy_files.read_csv.call_args
         assert (toggl_file,) in call_args
-        assert call_args.kwargs["usecols"] == TogglTime.TOGGL_COLUMNS
+        assert call_args.kwargs["usecols"] == TogglTime.TOGGL_CSV_COLUMNS
         assert call_args.kwargs["parse_dates"] == ["Start date"]
         assert call_args.kwargs["cache_dates"] is True
 

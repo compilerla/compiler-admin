@@ -117,7 +117,11 @@ def download(
     else:
         output_path = output
 
-    params = dict(start_date=start, end_date=end, output_path=output_path, output_cols=time.TOGGL_DOWNLOAD_COLUMNS)
+    params = dict(
+        start_date=start,
+        end_date=end,
+        output_path=output_path,
+    )
 
     # By default include billable=True in params.
     # If --all was passed, do not add billable so callers can treat absence as "all".

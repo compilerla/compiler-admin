@@ -94,10 +94,10 @@ class TogglService:
 
 class TogglTime(TogglService):
     # input columns needed for conversion
-    TOGGL_COLUMNS = ["Email", "Project", "Task", "Client", "Start date", "Start time", "Duration", "Description"]
+    TOGGL_CSV_COLUMNS = ["Email", "Project", "Task", "Client", "Start date", "Start time", "Duration", "Description"]
 
-    # download output columns (includes Tags from Toggl detailed report)
-    TOGGL_DOWNLOAD_COLUMNS = TOGGL_COLUMNS + ["Tags"]
+    # download output CSV columns (includes Tags from Toggl detailed report)
+    TOGGL_CSV_DOWNLOAD_COLUMNS = TOGGL_CSV_COLUMNS + ["Tags"]
 
     # default output CSV columns for Harvest
     HARVEST_COLUMNS = ["Date", "Client", "Project", "Task", "Notes", "Hours", "First name", "Last name"]
@@ -142,7 +142,7 @@ class TogglTime(TogglService):
 
     def _prepare_input(self, source_path: str | TextIO, column_renames: dict = {}) -> pd.DataFrame:
         """Parse and prepare CSV data from `source_path` into an initial `pandas.DataFrame`."""
-        df = files.read_csv(source_path, usecols=self.TOGGL_COLUMNS, parse_dates=["Start date"], cache_dates=True)
+        df = files.read_csv(source_path, usecols=self.TOGGL_CSV_COLUMNS, parse_dates=["Start date"], cache_dates=True)
 
         df["Start time"] = df["Start time"].apply(self._str_timedelta)
         df["Duration"] = df["Duration"].apply(self._str_timedelta)
@@ -276,7 +276,7 @@ class TogglTime(TogglService):
         start_date: datetime,
         end_date: datetime,
         output_path: str | TextIO = sys.stdout,
-        output_cols: list[str] | None = TOGGL_DOWNLOAD_COLUMNS,
+        output_cols: list[str] | None = TOGGL_CSV_DOWNLOAD_COLUMNS,
         **kwargs,
     ):
         """Download a CSV report from Toggl of detailed time entries for the given date range.
@@ -354,7 +354,7 @@ class TogglTime(TogglService):
         Returns:
             TimeSummary: A summary of the time entries.
         """
-        source = files.read_csv(path, usecols=self.TOGGL_COLUMNS, parse_dates=["Start date"], cache_dates=True)
+        source = files.read_csv(path, usecols=self.TOGGL_CSV_COLUMNS, parse_dates=["Start date"], cache_dates=True)
 
         # calculate hours as a decimal from duration string
         source["Hours"] = (pd.to_timedelta(source["Duration"]).dt.total_seconds() / 3600).round(2)

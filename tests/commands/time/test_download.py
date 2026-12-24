@@ -72,7 +72,7 @@ def test_download(cli_runner, mock_local_now, mock_time_download):
         end_date=mock_local_now,
         output_path="output",
         billable=True,
-        output_cols=TogglTime.TOGGL_DOWNLOAD_COLUMNS,
+        output_cols=TogglTime.TOGGL_CSV_DOWNLOAD_COLUMNS,
         client_ids=(1, 2),
         project_ids=(3, 4),
         task_ids=(5, 6),
@@ -103,7 +103,7 @@ def test_download_default(cli_runner, mock_time_download):
         call.kwargs["output_path"]
         == f"Toggl_time_entries_{expected_start.strftime('%Y-%m-%d')}_{expected_end.strftime('%Y-%m-%d')}.csv"
     )
-    assert call.kwargs["output_cols"] == TogglTime.TOGGL_DOWNLOAD_COLUMNS
+    assert call.kwargs["output_cols"] == TogglTime.TOGGL_CSV_DOWNLOAD_COLUMNS
     assert call.kwargs["billable"] is True
 
 
