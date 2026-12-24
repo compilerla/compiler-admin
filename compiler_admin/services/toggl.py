@@ -9,6 +9,7 @@ from typing import TextIO
 import pandas as pd
 
 import compiler_admin.services.files as files
+from compiler_admin import Format
 from compiler_admin.api.toggl import TogglOrganization, TogglReports, TogglWorkspace
 from compiler_admin.services.google import GoogleAccount
 from compiler_admin.services.time import TimeSummary
@@ -91,13 +92,55 @@ class TogglService:
 
         return results
 
+    def _paginate_header_cursor(
+        self, fetch_fn, params, extract_fn=None, extract_data=None, page_size: int = 200
+    ) -> list[dict]:
+        """Header-cursor pagination: X-Next-Row-Number header is used as the cursor."""
+        results: list[dict] = []
+        seen_rows: set[int] = set()
+        extract_fn = extract_fn or (lambda x: x)
+        extract_data = extract_data or (lambda x: x)
+        first_row_number: int | None = None
+
+        if page_size:
+            params["per_page"] = page_size
+
+        while True:
+            if first_row_number is not None:
+                params["first_row_number"] = first_row_number
+
+            response = fetch_fn(**params)
+            data = extract_data(response.json())
+            if not data:
+                break
+
+            new_items = [item for item in data if item.get("row_number") not in seen_rows]
+            if not new_items:
+                break
+
+            results.extend(extract_fn(new_items))
+            seen_rows.update(item.get("row_number") for item in new_items if item.get("row_number") is not None)
+
+            # Extract the cursor from the X-Next-Row-Number header
+            first_row_number = response.headers.get("X-Next-Row-Number")
+            if first_row_number is None:
+                break
+
+            # Parse as int (header value is a string)
+            try:
+                first_row_number = int(first_row_number)
+            except (ValueError, TypeError):
+                break
+
+        return results
+
 
 class TogglTime(TogglService):
     # input columns needed for conversion
-    TOGGL_COLUMNS = ["Email", "Project", "Task", "Client", "Start date", "Start time", "Duration", "Description"]
+    TOGGL_CSV_COLUMNS = ["Email", "Project", "Task", "Client", "Start date", "Start time", "Duration", "Description"]
 
-    # download output columns (includes Tags from Toggl detailed report)
-    TOGGL_DOWNLOAD_COLUMNS = TOGGL_COLUMNS + ["Tags"]
+    # download output CSV columns (includes Tags from Toggl detailed report)
+    TOGGL_CSV_DOWNLOAD_COLUMNS = TOGGL_CSV_COLUMNS + ["Tags"]
 
     # default output CSV columns for Harvest
     HARVEST_COLUMNS = ["Date", "Client", "Project", "Task", "Notes", "Hours", "First name", "Last name"]
@@ -117,6 +160,42 @@ class TogglTime(TogglService):
     def user_info(self):
         """Cache of previously seen user information, keyed on email."""
         return files.JsonFileCache("TOGGL_USER_INFO")
+
+    def _download_csv(self, start_date, end_date, **kwargs) -> pd.DataFrame:
+        """Download a CSV report of Toggl time entries for the given date range."""
+        response = self.api_reports.detailed_time_entries(start_date, end_date, Format.CSV, **kwargs)
+        # the raw response has these initial 3 bytes:
+        #
+        #   b"\xef\xbb\xbfUser,Email,Client..."
+        #
+        # \xef\xbb\xb is the Byte Order Mark (BOM) sometimes used in unicode text files
+        # these 3 bytes indicate a utf-8 encoded text file
+        #
+        # See more
+        #  - https://en.wikipedia.org/wiki/Byte_order_mark
+        #  - https://stackoverflow.com/a/50131187
+        csv = response.content.decode("utf-8-sig")
+
+        return pd.read_csv(io.StringIO(csv))
+
+    def _download_json(self, start_date, end_date, **kwargs) -> pd.DataFrame:
+        """Download a JSON report of Toggl time entries for the given date range."""
+        # paginate through all records for these params
+        fetch = lambda **kw: self.api_reports.detailed_time_entries(start_date, end_date, Format.JSON, **kw)  # noqa: E731
+        all_entries = self._paginate_header_cursor(fetch, kwargs)
+        # flatten nested time_entries with their metadata
+        records = []
+        for group in all_entries:
+            meta = {**group}
+            # we don't need row_number anymore since pagination is done
+            meta.pop("row_number", None)
+            # merge any nested time_entries with top-level metadata
+            # there should be only a single entry, but iterate just in case
+            time_entries = meta.pop("time_entries", [])
+            for entry in time_entries:
+                records.append({**meta, **entry})
+
+        return pd.DataFrame(records)
 
     def _get_name(self, email: str, name_key) -> str:
         """Get cached name or query from Google."""
@@ -142,7 +221,7 @@ class TogglTime(TogglService):
 
     def _prepare_input(self, source_path: str | TextIO, column_renames: dict = {}) -> pd.DataFrame:
         """Parse and prepare CSV data from `source_path` into an initial `pandas.DataFrame`."""
-        df = files.read_csv(source_path, usecols=self.TOGGL_COLUMNS, parse_dates=["Start date"], cache_dates=True)
+        df = files.read_csv(source_path, usecols=self.TOGGL_CSV_COLUMNS, parse_dates=["Start date"], cache_dates=True)
 
         df["Start time"] = df["Start time"].apply(self._str_timedelta)
         df["Duration"] = df["Duration"].apply(self._str_timedelta)
@@ -276,39 +355,31 @@ class TogglTime(TogglService):
         start_date: datetime,
         end_date: datetime,
         output_path: str | TextIO = sys.stdout,
-        output_cols: list[str] | None = TOGGL_DOWNLOAD_COLUMNS,
+        output_cols: list[str] | None = None,
+        request_format: int = Format.CSV,
         **kwargs,
     ):
-        """Download a CSV report from Toggl of detailed time entries for the given date range.
+        """Download a report from Toggl of detailed time entries for the given date range.
 
         Args:
             start_date (datetime): The beginning of the reporting period.
-
             end_date (str): The end of the reporting period.
-
-            output_path: The path to a CSV file where Toggl time entries will be written; or a writeable buffer for the same.
-
-            output_cols (list[str]): A list of column names for the output.
+            output_path: The path to a file where Toggl time entries will be written; or a writeable buffer for the same.
+            output_cols (list[str]): A list of column names for the output (ignored for JSON format).
+            request_format (int): The time entry request format. Use the `compiler_admin.Format` helper class.
 
         Extra kwargs are passed along in the POST request body.
 
         Returns:
-            None. Either prints the resulting CSV data or writes to output_path.
+            None. Either prints the resulting data or writes to output_path (as CSV).
         """
-        response = self.api_reports.detailed_time_entries(start_date, end_date, **kwargs)
-        # the raw response has these initial 3 bytes:
-        #
-        #   b"\xef\xbb\xbfUser,Email,Client..."
-        #
-        # \xef\xbb\xb is the Byte Order Mark (BOM) sometimes used in unicode text files
-        # these 3 bytes indicate a utf-8 encoded text file
-        #
-        # See more
-        #  - https://en.wikipedia.org/wiki/Byte_order_mark
-        #  - https://stackoverflow.com/a/50131187
-        csv = response.content.decode("utf-8-sig")
+        if request_format == Format.JSON:
+            # we output all cols for JSON, so override to None
+            output_cols = None
+            df = self._download_json(start_date, end_date, **kwargs)
+        else:
+            df = self._download_csv(start_date, end_date, **kwargs)
 
-        df = pd.read_csv(io.StringIO(csv))
         files.write_csv(output_path, df, columns=output_cols)
 
     def lock(self, lock_date: datetime):
@@ -354,7 +425,7 @@ class TogglTime(TogglService):
         Returns:
             TimeSummary: A summary of the time entries.
         """
-        source = files.read_csv(path, usecols=self.TOGGL_COLUMNS, parse_dates=["Start date"], cache_dates=True)
+        source = files.read_csv(path, usecols=self.TOGGL_CSV_COLUMNS, parse_dates=["Start date"], cache_dates=True)
 
         # calculate hours as a decimal from duration string
         source["Hours"] = (pd.to_timedelta(source["Duration"]).dt.total_seconds() / 3600).round(2)

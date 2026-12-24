@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import click
 
+from compiler_admin import FORMATS, Format
 from compiler_admin.services.toggl import TogglTime
 
 TZINFO = ZoneInfo("America/Los_Angeles")
@@ -43,6 +44,13 @@ def prior_month_start():
     "--output",
     help='The path to the file where downloaded data should be written, or "stdout" to write to stdout. '
     "Defaults to a path calculated from the date range.",
+)
+@click.option(
+    "--request",
+    "format_key",
+    help="The type of data to request. Data is always written as CSV.",
+    type=click.Choice(FORMATS.keys(), case_sensitive=False),
+    default="csv",
 )
 @click.option(
     "--stdout",
@@ -97,6 +105,7 @@ def prior_month_start():
 def download(
     start: datetime,
     end: datetime,
+    format_key: str,
     output: str = "",
     stdout: bool = False,
     include_all: bool = False,
@@ -105,9 +114,10 @@ def download(
     task_ids: List[int] = [],
     user_ids: List[int] = [],
 ):
-    """Download a Toggl time report in CSV format."""
+    """Download a Toggl time report and write as CSV."""
     time = TogglTime()
     to_stdout = stdout or output == "stdout"
+    request_format = FORMATS.get(format_key)
 
     # Determine output destination
     if to_stdout:
@@ -117,7 +127,13 @@ def download(
     else:
         output_path = output
 
-    params = dict(start_date=start, end_date=end, output_path=output_path, output_cols=time.TOGGL_DOWNLOAD_COLUMNS)
+    params = dict(
+        start_date=start,
+        end_date=end,
+        output_path=output_path,
+        request_format=request_format,
+        output_cols=None if request_format == Format.JSON else time.TOGGL_CSV_DOWNLOAD_COLUMNS,
+    )
 
     # By default include billable=True in params.
     # If --all was passed, do not add billable so callers can treat absence as "all".
