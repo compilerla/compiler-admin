@@ -91,6 +91,48 @@ class TogglService:
 
         return results
 
+    def _paginate_header_cursor(
+        self, fetch_fn, params, extract_fn=None, extract_data=None, page_size: int = 200
+    ) -> list[dict]:
+        """Header-cursor pagination: X-Next-Row-Number header is used as the cursor."""
+        results: list[dict] = []
+        seen_rows: set[int] = set()
+        extract_fn = extract_fn or (lambda x: x)
+        extract_data = extract_data or (lambda x: x)
+        first_row_number: int | None = None
+
+        if page_size:
+            params["per_page"] = page_size
+
+        while True:
+            if first_row_number is not None:
+                params["first_row_number"] = first_row_number
+
+            response = fetch_fn(**params)
+            data = extract_data(response.json())
+            if not data:
+                break
+
+            new_items = [item for item in data if item.get("row_number") not in seen_rows]
+            if not new_items:
+                break
+
+            results.extend(extract_fn(new_items))
+            seen_rows.update(item.get("row_number") for item in new_items if item.get("row_number") is not None)
+
+            # Extract the cursor from the X-Next-Row-Number header
+            first_row_number = response.headers.get("X-Next-Row-Number")
+            if first_row_number is None:
+                break
+
+            # Parse as int (header value is a string)
+            try:
+                first_row_number = int(first_row_number)
+            except (ValueError, TypeError):
+                break
+
+        return results
+
 
 class TogglTime(TogglService):
     # input columns needed for conversion
