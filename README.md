@@ -6,7 +6,7 @@
 |---------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | compiler\_admin/\_\_init\_\_.py               |       13 |        2 |        0 |        0 |     85% |     26-28 |
 | compiler\_admin/api/common.py                 |      118 |        3 |       28 |        3 |     96% |12-\>19, 46-\>41, 59-62 |
-| compiler\_admin/api/toggl.py                  |      161 |        8 |       38 |        2 |     93% |191-\>193, 233, 346-353 |
+| compiler\_admin/api/toggl.py                  |      164 |        8 |       40 |        2 |     93% |197-\>199, 239, 352-359 |
 | compiler\_admin/commands/\_\_init\_\_.py      |        0 |        0 |        0 |        0 |    100% |           |
 | compiler\_admin/commands/info.py              |       10 |        0 |        0 |        0 |    100% |           |
 | compiler\_admin/commands/init.py              |       35 |        0 |       10 |        1 |     98% |   20-\>17 |
@@ -20,7 +20,7 @@
 | compiler\_admin/commands/ls/users.py          |       46 |        0 |       12 |        0 |    100% |           |
 | compiler\_admin/commands/time/\_\_init\_\_.py |       12 |        1 |        0 |        0 |     92% |        12 |
 | compiler\_admin/commands/time/convert.py      |       25 |        0 |        2 |        0 |    100% |           |
-| compiler\_admin/commands/time/download.py     |       53 |        0 |       18 |        0 |    100% |           |
+| compiler\_admin/commands/time/download.py     |       56 |        0 |       18 |        0 |    100% |           |
 | compiler\_admin/commands/time/lock.py         |       14 |        0 |        2 |        0 |    100% |           |
 | compiler\_admin/commands/time/verify.py       |       89 |        4 |       48 |        8 |     91% |37, 39, 41, 42-\>45, 45-\>54, 54-\>66, 104-\>exit, 110 |
 | compiler\_admin/commands/user/\_\_init\_\_.py |       24 |        1 |        0 |        0 |     96% |        18 |
@@ -40,8 +40,8 @@
 | compiler\_admin/services/google.py            |      237 |        0 |       70 |        0 |    100% |           |
 | compiler\_admin/services/harvest.py           |       49 |        0 |        6 |        0 |    100% |           |
 | compiler\_admin/services/time.py              |       39 |       10 |       28 |       10 |     70% |20, 23, 25, 27, 32, 35, 38, 41, 43, 46 |
-| compiler\_admin/services/toggl.py             |      299 |        8 |       94 |       15 |     94% |17-\>21, 49, 56, 58, 82, 158-\>164, 398, 407-\>410, 430, 447-\>449, 490, 492, 493-\>495, 495-\>497, 497-\>499 |
-| **TOTAL**                                     | **1738** |   **47** |  **488** |   **50** | **95%** |           |
+| compiler\_admin/services/toggl.py             |      344 |       10 |      110 |       18 |     94% |18-\>22, 50, 57, 59, 83, 105-\>108, 115, 119, 237-\>243, 469, 478-\>481, 501, 518-\>520, 561, 563, 564-\>566, 566-\>568, 568-\>570 |
+| **TOTAL**                                     | **1789** |   **49** |  **506** |   **53** | **95%** |           |
 
 
 ## Setup coverage badge
